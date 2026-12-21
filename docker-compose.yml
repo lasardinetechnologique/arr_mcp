@@ -1,0 +1,21 @@
+services:
+  plex-stack-mcp:
+    image: ghcr.io/lasardinetechnologique/arr_mcp:latest
+    # Ou construire localement : remplace la ligne ci-dessus par « build: . »
+    container_name: plex-stack-mcp
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-}
+    ports:
+      - "127.0.0.1:8765:8765"   # ton reverse proxy publie https://mcp.mondomaine.fr -> ici
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # pour joindre Plex sur l'hôte (port 32400)
+    volumes:
+      - ./artwork:/artwork:ro   # images pour plex_upload_artwork_file (chemin : /artwork/xxx.jpg)
+    # Pour utiliser les URL internes (http://sonarr:8989/...), rejoins le réseau des *arr :
+    # networks: [media]
+# networks:
+#   media:
+#     external: true
+#     name: <nom du réseau docker de la stack>

@@ -1,0 +1,496 @@
+"""Sonarr / Radarr (plusieurs instances : sonarr, sonarr_anime, radarr, radarr_remux…)."""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+from typing import Any, Literal
+
+from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.exceptions import ToolError
+
+from ..client import ServiceClient, confirm_or_preview, pick, require_write, tool
+from ..state import state
+
+ARR = ("sonarr", "radarr")
+
+SERIES_KEYS = ["id", "title", "year", "tvdbId", "imdbId", "status", "monitored", "seriesType",
+               "qualityProfileId", "path", "tags", "added"]
+MOVIE_KEYS = ["id", "title", "year", "tmdbId", "imdbId", "status", "monitored", "hasFile",
+              "qualityProfileId", "minimumAvailability", "path", "tags", "added", "sizeOnDisk"]
+
+
+def _series_summary(s: dict) -> dict:
+    out = pick(s, SERIES_KEYS)
+    st = s.get("statistics") or {}
+    out["episodes"] = f"{st.get('episodeFileCount', 0)}/{st.get('episodeCount', 0)}"
+    out["sizeOnDisk"] = st.get("sizeOnDisk")
+    out["seasons"] = [
+        {"n": se.get("seasonNumber"), "monitored": se.get("monitored"),
+         "files": (se.get("statistics") or {}).get("episodeFileCount")}
+        for se in s.get("seasons") or []
+    ]
+    return out
+
+
+def _movie_summary(m: dict) -> dict:
+    out = pick(m, MOVIE_KEYS)
+    mf = m.get("movieFile")
+    if mf:
+        out["file"] = {
+            "id": mf.get("id"),
+            "path": mf.get("relativePath"),
+            "size": mf.get("size"),
+            "quality": ((mf.get("quality") or {}).get("quality") or {}).get("name"),
+        }
+    return out
+
+
+async def _defaults(c: ServiceClient, profile_id: int | None, root: str | None) -> tuple[int, str]:
+    if profile_id is None:
+        profiles = await c.get("/qualityprofile")
+        if not profiles:
+            raise ToolError("Aucun profil de qualité trouvé")
+        profile_id = profiles[0]["id"]
+    if root is None:
+        roots = await c.get("/rootfolder")
+        if not roots:
+            raise ToolError("Aucun dossier racine trouvé")
+        root = roots[0]["path"]
+    return profile_id, root
+
+
+def register(mcp: FastMCP) -> None:
+    # ------------------------------------------------------------------ communs
+    @tool(mcp)
+    async def arr_config(instance: str | None = None) -> dict:
+        """Profils de qualité, dossiers racine et tags d'une instance Sonarr/Radarr (utile avant un ajout)."""
+        c = state.s().get(ARR, instance)
+        profiles = await c.get("/qualityprofile")
+        roots = await c.get("/rootfolder")
+        tags = await c.get("/tag")
+        return {
+            "instance": c.cfg.name,
+            "quality_profiles": [{"id": p["id"], "name": p["name"]} for p in profiles],
+            "root_folders": [pick(r, ["id", "path", "freeSpace", "accessible"]) for r in roots],
+            "tags": tags,
+        }
+
+    @tool(mcp)
+    async def arr_queue(instance: str | None = None, page_size: int = 50) -> dict:
+        """File de téléchargement d'une instance Sonarr/Radarr (statut, progression, erreurs)."""
+        c = state.s().get(ARR, instance)
+        params = {"pageSize": page_size, "includeUnknownSeriesItems": "true", "includeUnknownMovieItems": "true"}
+        if c.cfg.type == "sonarr":
+            params["includeSeries"] = "true"
+            params["includeEpisode"] = "true"
+        else:
+            params["includeMovie"] = "true"
+        q = await c.get("/queue", params=params)
+        items = []
+        for r in q.get("records", []):
+            item = pick(r, ["id", "title", "status", "trackedDownloadStatus", "trackedDownloadState",
+                            "size", "sizeleft", "timeleft", "downloadClient", "downloadId", "protocol", "indexer"])
+            item["quality"] = ((r.get("quality") or {}).get("quality") or {}).get("name")
+            msgs = [m for sm in r.get("statusMessages") or [] for m in sm.get("messages") or []]
+            if msgs or r.get("errorMessage"):
+                item["errors"] = ([r["errorMessage"]] if r.get("errorMessage") else []) + msgs
+            if r.get("series"):
+                item["series"] = r["series"].get("title")
+            if r.get("movie"):
+                item["movie"] = r["movie"].get("title")
+            items.append(item)
+        return {"total": q.get("totalRecords"), "records": items}
+
+    @tool(mcp)
+    async def arr_queue_remove(
+        queue_ids: list[int],
+        instance: str | None = None,
+        remove_from_client: bool = True,
+        blocklist: bool = False,
+        skip_redownload: bool = False,
+        confirm: bool = False,
+    ) -> Any:
+        """Retire des éléments de la file (option : supprimer du client torrent, blacklister la release). DESTRUCTIF : confirm=true requis."""
+        c = state.s().get(ARR, instance)
+        require_write(c)
+        if p := confirm_or_preview(confirm, "queue_remove", {"instance": c.cfg.name, "ids": queue_ids,
+                                                             "remove_from_client": remove_from_client,
+                                                             "blocklist": blocklist}):
+            return p
+        return await c.delete("/queue/bulk", json={"ids": queue_ids}, params={
+            "removeFromClient": str(remove_from_client).lower(),
+            "blocklist": str(blocklist).lower(),
+            "skipRedownload": str(skip_redownload).lower(),
+        })
+
+    @tool(mcp)
+    async def arr_calendar(instance: str | None = None, start: str | None = None, end: str | None = None) -> list:
+        """Calendrier des sorties (dates ISO AAAA-MM-JJ ; par défaut aujourd'hui → +7 jours)."""
+        c = state.s().get(ARR, instance)
+        start = start or date.today().isoformat()
+        end = end or (date.today() + timedelta(days=7)).isoformat()
+        params: dict[str, Any] = {"start": start, "end": end, "unmonitored": "false"}
+        if c.cfg.type == "sonarr":
+            params["includeSeries"] = "true"
+            rows = await c.get("/calendar", params=params)
+            return [{"series": (e.get("series") or {}).get("title"), "season": e.get("seasonNumber"),
+                     "episode": e.get("episodeNumber"), "title": e.get("title"),
+                     "airDateUtc": e.get("airDateUtc"), "hasFile": e.get("hasFile"),
+                     "episodeId": e.get("id"), "seriesId": e.get("seriesId")} for e in rows]
+        rows = await c.get("/calendar", params=params)
+        return [pick(m, ["id", "title", "year", "inCinemas", "digitalRelease", "physicalRelease", "hasFile"]) for m in rows]
+
+    @tool(mcp)
+    async def arr_history(instance: str | None = None, page_size: int = 30, event_type: str | None = None) -> list:
+        """Historique récent (grabs, imports, échecs…). event_type ex. : grabbed, downloadFolderImported, downloadFailed."""
+        c = state.s().get(ARR, instance)
+        params: dict[str, Any] = {"pageSize": page_size, "sortKey": "date", "sortDirection": "descending"}
+        if c.cfg.type == "sonarr":
+            params["includeSeries"] = "true"
+            params["includeEpisode"] = "true"
+        else:
+            params["includeMovie"] = "true"
+        h = await c.get("/history", params=params)
+        out = []
+        for r in h.get("records", []):
+            if event_type and r.get("eventType") != event_type:
+                continue
+            row = pick(r, ["id", "date", "eventType", "sourceTitle", "downloadId"])
+            row["quality"] = ((r.get("quality") or {}).get("quality") or {}).get("name")
+            if r.get("series"):
+                row["series"] = r["series"].get("title")
+            if r.get("episode"):
+                row["episode"] = f"S{r['episode'].get('seasonNumber', 0):02}E{r['episode'].get('episodeNumber', 0):02}"
+            if r.get("movie"):
+                row["movie"] = r["movie"].get("title")
+            out.append(row)
+        return out
+
+    @tool(mcp)
+    async def arr_wanted(instance: str | None = None, kind: Literal["missing", "cutoff"] = "missing",
+                         page_size: int = 50) -> Any:
+        """Éléments manquants ou sous le seuil de qualité (cutoff) d'une instance Sonarr/Radarr."""
+        c = state.s().get(ARR, instance)
+        path = "/wanted/missing" if kind == "missing" else "/wanted/cutoff"
+        params: dict[str, Any] = {"pageSize": page_size, "monitored": "true", "sortKey": "airDateUtc" if c.cfg.type == "sonarr" else "title"}
+        if c.cfg.type == "sonarr":
+            params["includeSeries"] = "true"
+        try:
+            w = await c.get(path, params=params)
+        except ToolError:
+            if c.cfg.type == "radarr" and kind == "missing":  # anciennes versions de Radarr
+                movies = await c.get("/movie")
+                miss = [_movie_summary(m) for m in movies if m.get("monitored") and not m.get("hasFile")]
+                return {"total": len(miss), "records": miss[:page_size]}
+            raise
+        recs = []
+        for r in w.get("records", []):
+            if c.cfg.type == "sonarr":
+                recs.append({"episodeId": r.get("id"), "seriesId": r.get("seriesId"),
+                             "series": (r.get("series") or {}).get("title"),
+                             "episode": f"S{r.get('seasonNumber', 0):02}E{r.get('episodeNumber', 0):02}",
+                             "title": r.get("title"), "airDateUtc": r.get("airDateUtc")})
+            else:
+                recs.append(pick(r, ["id", "title", "year", "tmdbId"]))
+        return {"total": w.get("totalRecords"), "records": recs}
+
+    @tool(mcp)
+    async def arr_command(name: str, instance: str | None = None, payload: dict | None = None) -> Any:
+        """Lance une commande Sonarr/Radarr. Ex. : RssSync, RefreshSeries {seriesId}, RescanSeries,
+        MissingEpisodeSearch, CutoffUnmetEpisodeSearch, RefreshMovie {movieIds}, MissingMoviesSearch,
+        RenameFiles, Backup, ApplicationUpdate."""
+        c = state.s().get(ARR, instance)
+        require_write(c)
+        res = await c.post("/command", json={"name": name, **(payload or {})})
+        return pick(res, ["id", "name", "status", "queued", "message"]) if isinstance(res, dict) else res
+
+    @tool(mcp)
+    async def arr_release_search(instance: str | None = None, episode_id: int | None = None,
+                                 movie_id: int | None = None, limit: int = 25) -> list:
+        """Recherche interactive de releases (comme le bouton 'recherche manuelle'). Donne episode_id (Sonarr) ou movie_id (Radarr)."""
+        c = state.s().get(ARR, instance)
+        params = {"episodeId": episode_id} if c.cfg.type == "sonarr" else {"movieId": movie_id}
+        if not any(params.values()):
+            raise ToolError("episode_id (Sonarr) ou movie_id (Radarr) requis")
+        rels = await c.get("/release", params=params)
+        rels.sort(key=lambda r: (not r.get("approved"), -(r.get("customFormatScore") or 0), -(r.get("seeders") or 0)))
+        return [{
+            "guid": r.get("guid"), "indexerId": r.get("indexerId"), "indexer": r.get("indexer"),
+            "title": r.get("title"), "size": r.get("size"), "seeders": r.get("seeders"),
+            "quality": ((r.get("quality") or {}).get("quality") or {}).get("name"),
+            "customFormatScore": r.get("customFormatScore"), "approved": r.get("approved"),
+            "rejections": r.get("rejections"), "age": r.get("age"),
+        } for r in rels[:limit]]
+
+    @tool(mcp)
+    async def arr_release_grab(guid: str, indexer_id: int, instance: str | None = None) -> Any:
+        """Télécharge une release trouvée par arr_release_search."""
+        c = state.s().get(ARR, instance)
+        require_write(c)
+        return await c.post("/release", json={"guid": guid, "indexerId": indexer_id})
+
+    # ------------------------------------------------------------------ Sonarr
+    @tool(mcp)
+    async def sonarr_lookup(term: str, instance: str | None = None) -> list:
+        """Cherche une série à ajouter (titre, ou 'tvdb:12345'). Indique si elle est déjà présente."""
+        c = state.s().get("sonarr", instance)
+        res = await c.get("/series/lookup", params={"term": term})
+        return [{"title": s.get("title"), "year": s.get("year"), "tvdbId": s.get("tvdbId"),
+                 "status": s.get("status"), "network": s.get("network"), "seasons": len(s.get("seasons") or []),
+                 "alreadyAdded": bool(s.get("id")), "id": s.get("id"),
+                 "overview": (s.get("overview") or "")[:200]} for s in res[:15]]
+
+    @tool(mcp)
+    async def sonarr_list_series(instance: str | None = None, search: str | None = None,
+                                 only_missing: bool = False) -> list:
+        """Liste les séries d'une instance Sonarr (filtre texte optionnel, ou seulement celles incomplètes)."""
+        c = state.s().get("sonarr", instance)
+        rows = [_series_summary(s) for s in await c.get("/series")]
+        if search:
+            rows = [r for r in rows if search.lower() in (r.get("title") or "").lower()]
+        if only_missing:
+            rows = [r for r in rows if r["episodes"].split("/")[0] != r["episodes"].split("/")[1]]
+        return rows
+
+    @tool(mcp)
+    async def sonarr_get_series(series_id: int, instance: str | None = None) -> dict:
+        """Détails d'une série Sonarr."""
+        c = state.s().get("sonarr", instance)
+        s = await c.get(f"/series/{series_id}")
+        out = _series_summary(s)
+        out["overview"] = s.get("overview")
+        out["rootFolderPath"] = s.get("rootFolderPath")
+        return out
+
+    @tool(mcp)
+    async def sonarr_add_series(
+        tvdb_id: int,
+        instance: str | None = None,
+        quality_profile_id: int | None = None,
+        root_folder: str | None = None,
+        monitor: Literal["all", "future", "missing", "existing", "firstSeason", "lastSeason",
+                         "pilot", "recent", "monitorSpecials", "none"] = "all",
+        series_type: Literal["standard", "anime", "daily"] | None = None,
+        season_folder: bool = True,
+        tags: list[int] | None = None,
+        search_now: bool = True,
+    ) -> dict:
+        """Ajoute une série à Sonarr (profil et dossier racine par défaut = les premiers de l'instance ;
+        series_type par défaut 'anime' si l'instance s'appelle *anime*)."""
+        c = state.s().get("sonarr", instance)
+        require_write(c)
+        found = await c.get("/series/lookup", params={"term": f"tvdb:{tvdb_id}"})
+        if not found:
+            raise ToolError(f"Aucune série trouvée pour tvdb:{tvdb_id}")
+        s = found[0]
+        if s.get("id"):
+            return {"already_added": True, "series": _series_summary(s)}
+        profile_id, root = await _defaults(c, quality_profile_id, root_folder)
+        if series_type is None:
+            series_type = "anime" if "anime" in c.cfg.name.lower() else "standard"
+        body = {**s, "qualityProfileId": profile_id, "rootFolderPath": root, "monitored": monitor != "none",
+                "seasonFolder": season_folder, "seriesType": series_type, "tags": tags or [],
+                "addOptions": {"monitor": monitor, "searchForMissingEpisodes": search_now,
+                               "searchForCutoffUnmetEpisodes": False}}
+        created = await c.post("/series", json=body)
+        return {"added": True, "series": _series_summary(created)}
+
+    @tool(mcp)
+    async def sonarr_update_series(
+        series_id: int,
+        instance: str | None = None,
+        monitored: bool | None = None,
+        quality_profile_id: int | None = None,
+        series_type: Literal["standard", "anime", "daily"] | None = None,
+        tags: list[int] | None = None,
+        season_monitoring: dict[str, bool] | None = None,
+        new_path: str | None = None,
+        move_files: bool = False,
+    ) -> dict:
+        """Modifie une série : surveillance, profil, type, tags, surveillance par saison
+        (ex. {"1": false, "2": true}), chemin (move_files=true pour déplacer les fichiers)."""
+        c = state.s().get("sonarr", instance)
+        require_write(c)
+        s = await c.get(f"/series/{series_id}")
+        if monitored is not None:
+            s["monitored"] = monitored
+        if quality_profile_id is not None:
+            s["qualityProfileId"] = quality_profile_id
+        if series_type is not None:
+            s["seriesType"] = series_type
+        if tags is not None:
+            s["tags"] = tags
+        if new_path is not None:
+            s["path"] = new_path
+        for season in s.get("seasons") or []:
+            key = str(season.get("seasonNumber"))
+            if season_monitoring and key in season_monitoring:
+                season["monitored"] = season_monitoring[key]
+        updated = await c.put(f"/series/{series_id}", json=s, params={"moveFiles": str(move_files).lower()})
+        return _series_summary(updated)
+
+    @tool(mcp)
+    async def sonarr_delete_series(series_id: int, instance: str | None = None, delete_files: bool = False,
+                                   add_import_exclusion: bool = False, confirm: bool = False) -> Any:
+        """Supprime une série de Sonarr (delete_files=true efface aussi les fichiers du disque). DESTRUCTIF : confirm=true requis."""
+        c = state.s().get("sonarr", instance)
+        require_write(c)
+        s = await c.get(f"/series/{series_id}")
+        if p := confirm_or_preview(confirm, "delete_series", {**_series_summary(s), "instance": c.cfg.name,
+                                                               "delete_files": delete_files}):
+            return p
+        return await c.delete(f"/series/{series_id}", params={
+            "deleteFiles": str(delete_files).lower(), "addImportListExclusion": str(add_import_exclusion).lower()})
+
+    @tool(mcp)
+    async def sonarr_episodes(series_id: int, instance: str | None = None, season: int | None = None) -> list:
+        """Épisodes d'une série (avec id d'épisode, id de fichier, qualité)."""
+        c = state.s().get("sonarr", instance)
+        eps = await c.get("/episode", params={"seriesId": series_id, "seasonNumber": season, "includeEpisodeFile": "true"})
+        return [{"id": e.get("id"), "code": f"S{e.get('seasonNumber', 0):02}E{e.get('episodeNumber', 0):02}",
+                 "title": e.get("title"), "airDate": e.get("airDate"), "monitored": e.get("monitored"),
+                 "hasFile": e.get("hasFile"), "episodeFileId": e.get("episodeFileId") or None,
+                 "quality": (((e.get("episodeFile") or {}).get("quality") or {}).get("quality") or {}).get("name")}
+                for e in eps]
+
+    @tool(mcp)
+    async def sonarr_set_episodes_monitored(episode_ids: list[int], monitored: bool, instance: str | None = None) -> Any:
+        """Active/désactive la surveillance d'épisodes."""
+        c = state.s().get("sonarr", instance)
+        require_write(c)
+        return await c.put("/episode/monitor", json={"episodeIds": episode_ids, "monitored": monitored})
+
+    @tool(mcp)
+    async def sonarr_search(series_id: int, instance: str | None = None, season: int | None = None,
+                            episode_ids: list[int] | None = None) -> Any:
+        """Lance une recherche automatique : série entière, une saison, ou des épisodes précis."""
+        c = state.s().get("sonarr", instance)
+        require_write(c)
+        if episode_ids:
+            body = {"name": "EpisodeSearch", "episodeIds": episode_ids}
+        elif season is not None:
+            body = {"name": "SeasonSearch", "seriesId": series_id, "seasonNumber": season}
+        else:
+            body = {"name": "SeriesSearch", "seriesId": series_id}
+        res = await c.post("/command", json=body)
+        return pick(res, ["id", "name", "status", "queued"])
+
+    @tool(mcp)
+    async def sonarr_delete_episode_files(episode_file_ids: list[int], instance: str | None = None,
+                                          confirm: bool = False) -> Any:
+        """Supprime des fichiers d'épisodes du disque. DESTRUCTIF : confirm=true requis."""
+        c = state.s().get("sonarr", instance)
+        require_write(c)
+        if p := confirm_or_preview(confirm, "delete_episode_files", {"instance": c.cfg.name, "ids": episode_file_ids}):
+            return p
+        return await c.delete("/episodefile/bulk", json={"episodeFileIds": episode_file_ids})
+
+    # ------------------------------------------------------------------ Radarr
+    @tool(mcp)
+    async def radarr_lookup(term: str, instance: str | None = None) -> list:
+        """Cherche un film à ajouter (titre, 'tmdb:603' ou 'imdb:tt0133093'). Indique s'il est déjà présent."""
+        c = state.s().get("radarr", instance)
+        res = await c.get("/movie/lookup", params={"term": term})
+        return [{"title": m.get("title"), "year": m.get("year"), "tmdbId": m.get("tmdbId"),
+                 "imdbId": m.get("imdbId"), "alreadyAdded": bool(m.get("id")), "id": m.get("id"),
+                 "overview": (m.get("overview") or "")[:200]} for m in res[:15]]
+
+    @tool(mcp)
+    async def radarr_list_movies(instance: str | None = None, search: str | None = None,
+                                 only_missing: bool = False) -> list:
+        """Liste les films d'une instance Radarr (filtre texte optionnel, ou seulement les manquants surveillés)."""
+        c = state.s().get("radarr", instance)
+        rows = [_movie_summary(m) for m in await c.get("/movie")]
+        if search:
+            rows = [r for r in rows if search.lower() in (r.get("title") or "").lower()]
+        if only_missing:
+            rows = [r for r in rows if r.get("monitored") and not r.get("hasFile")]
+        return rows
+
+    @tool(mcp)
+    async def radarr_get_movie(movie_id: int, instance: str | None = None) -> dict:
+        """Détails d'un film Radarr (dont le fichier présent)."""
+        c = state.s().get("radarr", instance)
+        m = await c.get(f"/movie/{movie_id}")
+        out = _movie_summary(m)
+        out["overview"] = m.get("overview")
+        return out
+
+    @tool(mcp)
+    async def radarr_add_movie(
+        tmdb_id: int,
+        instance: str | None = None,
+        quality_profile_id: int | None = None,
+        root_folder: str | None = None,
+        minimum_availability: Literal["announced", "inCinemas", "released"] = "released",
+        monitored: bool = True,
+        tags: list[int] | None = None,
+        search_now: bool = True,
+    ) -> dict:
+        """Ajoute un film à Radarr (profil et dossier racine par défaut = les premiers de l'instance)."""
+        c = state.s().get("radarr", instance)
+        require_write(c)
+        found = await c.get("/movie/lookup", params={"term": f"tmdb:{tmdb_id}"})
+        if not found:
+            raise ToolError(f"Aucun film trouvé pour tmdb:{tmdb_id}")
+        m = found[0]
+        if m.get("id"):
+            return {"already_added": True, "movie": _movie_summary(m)}
+        profile_id, root = await _defaults(c, quality_profile_id, root_folder)
+        body = {**m, "qualityProfileId": profile_id, "rootFolderPath": root, "monitored": monitored,
+                "minimumAvailability": minimum_availability, "tags": tags or [],
+                "addOptions": {"searchForMovie": search_now, "monitor": "movieOnly" if monitored else "none"}}
+        created = await c.post("/movie", json=body)
+        return {"added": True, "movie": _movie_summary(created)}
+
+    @tool(mcp)
+    async def radarr_update_movie(
+        movie_id: int,
+        instance: str | None = None,
+        monitored: bool | None = None,
+        quality_profile_id: int | None = None,
+        minimum_availability: Literal["announced", "inCinemas", "released"] | None = None,
+        tags: list[int] | None = None,
+        new_path: str | None = None,
+        move_files: bool = False,
+    ) -> dict:
+        """Modifie un film : surveillance, profil, disponibilité minimale, tags, chemin."""
+        c = state.s().get("radarr", instance)
+        require_write(c)
+        m = await c.get(f"/movie/{movie_id}")
+        for key, val in (("monitored", monitored), ("qualityProfileId", quality_profile_id),
+                         ("minimumAvailability", minimum_availability), ("tags", tags), ("path", new_path)):
+            if val is not None:
+                m[key] = val
+        updated = await c.put(f"/movie/{movie_id}", json=m, params={"moveFiles": str(move_files).lower()})
+        return _movie_summary(updated)
+
+    @tool(mcp)
+    async def radarr_delete_movie(movie_id: int, instance: str | None = None, delete_files: bool = False,
+                                  add_import_exclusion: bool = False, confirm: bool = False) -> Any:
+        """Supprime un film de Radarr (delete_files=true efface aussi le fichier). DESTRUCTIF : confirm=true requis."""
+        c = state.s().get("radarr", instance)
+        require_write(c)
+        m = await c.get(f"/movie/{movie_id}")
+        if p := confirm_or_preview(confirm, "delete_movie", {**_movie_summary(m), "instance": c.cfg.name,
+                                                              "delete_files": delete_files}):
+            return p
+        return await c.delete(f"/movie/{movie_id}", params={
+            "deleteFiles": str(delete_files).lower(), "addImportExclusion": str(add_import_exclusion).lower()})
+
+    @tool(mcp)
+    async def radarr_search(movie_ids: list[int], instance: str | None = None) -> Any:
+        """Lance une recherche automatique pour un ou plusieurs films."""
+        c = state.s().get("radarr", instance)
+        require_write(c)
+        res = await c.post("/command", json={"name": "MoviesSearch", "movieIds": movie_ids})
+        return pick(res, ["id", "name", "status", "queued"])
+
+    @tool(mcp)
+    async def radarr_delete_movie_file(movie_file_id: int, instance: str | None = None, confirm: bool = False) -> Any:
+        """Supprime le fichier d'un film du disque (le film reste dans Radarr). DESTRUCTIF : confirm=true requis."""
+        c = state.s().get("radarr", instance)
+        require_write(c)
+        if p := confirm_or_preview(confirm, "delete_movie_file", {"instance": c.cfg.name, "movie_file_id": movie_file_id}):
+            return p
+        return await c.delete(f"/moviefile/{movie_file_id}")

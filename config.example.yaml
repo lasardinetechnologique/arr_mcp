@@ -1,0 +1,57 @@
+# Copie ce fichier en config.yaml et remplis-le.
+# Toutes les valeurs acceptent ${VARIABLE} ou ${VARIABLE:-defaut} : tu peux laisser les secrets
+# dans des variables d'environnement plutôt qu'en clair ici.
+
+# Options appliquées à toutes les instances (chaque instance peut les surcharger).
+defaults:
+  timeout: 30
+  verify_ssl: true            # false, ou chemin vers un certificat CA si ton proxy utilise une CA perso
+  # --- Authentification du reverse proxy (décommente ce qui correspond à ton setup) ---
+  # basic_auth:               # proxy protégé par mot de passe (Traefik basicAuth, Nginx auth_basic…)
+  #   username: moi
+  #   password: ${PROXY_PASSWORD}
+  # headers:                  # Cloudflare Access (service token), ou tout autre en-tête exigé
+  #   CF-Access-Client-Id: ${CF_ACCESS_CLIENT_ID}
+  #   CF-Access-Client-Secret: ${CF_ACCESS_CLIENT_SECRET}
+
+instances:
+  # Le nom de l'instance est celui que Claude utilisera (paramètre `instance`).
+  # `type` est déduit du nom si celui-ci commence par le type (sonarr_anime -> sonarr).
+
+  sonarr:
+    url: https://sonarr.mondomaine.fr          # Paramètres > Général > Clé API
+    api_key: ${SONARR_API_KEY}
+  sonarr_anime:
+    type: sonarr
+    url: https://sonarr-anime.mondomaine.fr
+    api_key: ${SONARR_ANIME_API_KEY}
+
+  radarr:
+    url: https://radarr.mondomaine.fr
+    api_key: ${RADARR_API_KEY}
+  radarr_remux:
+    type: radarr
+    url: https://radarr-remux.mondomaine.fr
+    api_key: ${RADARR_REMUX_API_KEY}
+    # read_only: true                          # pour interdire toute écriture sur une instance
+
+  prowlarr:
+    url: https://prowlarr.mondomaine.fr
+    api_key: ${PROWLARR_API_KEY}
+
+  qbittorrent:
+    url: https://qbit.mondomaine.fr
+    username: admin                            # laisse vide si l'auth est contournée pour ton IP
+    password: ${QBIT_PASSWORD}
+
+  plex:
+    url: https://plex.mondomaine.fr            # ou https://<ip>-<hash>.plex.direct:32400
+    token: ${PLEX_TOKEN}                       # voir README : "Trouver son token Plex"
+
+  seerr:
+    url: https://seerr.mondomaine.fr           # Paramètres > Général > Clé API
+    api_key: ${SEERR_API_KEY}
+
+  wizarr:
+    url: https://wizarr.mondomaine.fr          # Paramètres > Clés API
+    api_key: ${WIZARR_API_KEY}

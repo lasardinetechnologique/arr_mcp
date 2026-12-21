@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.egg-info/
+config.yaml
+.env
+artwork/
+.pytest_cache/
+*.zip
+# configurations personnelles (seuls l'exemple et la config Docker sont versionnés)
+config.*.yaml
+!config.example.yaml
+!config.docker.yaml

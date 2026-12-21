@@ -1,0 +1,190 @@
+name: Build and Push
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'Dockerfile'
+      - 'pyproject.toml'
+      - 'src/**'
+      - 'tests/**'
+      - 'config.docker.yaml'
+      - '.github/workflows/build-and-push.yml'
+  pull_request:
+    paths:
+      - 'Dockerfile'
+      - 'pyproject.toml'
+      - 'src/**'
+      - 'tests/**'
+      - 'config.docker.yaml'
+      - '.github/workflows/build-and-push.yml'
+  schedule:
+    # Chaque dimanche à 6 h UTC : reconstruit sur une image Python à jour
+    - cron: '0 6 * * 0'
+  workflow_dispatch:
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  unit-tests:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: '3.12'
+
+      - name: Run tests
+        run: uv run --locked --extra dev pytest -q
+
+  build:
+    name: Build and Push
+    runs-on: ubuntu-latest
+    needs: unit-tests
+    # Les pull requests sont testées mais ne publient rien
+    if: github.event_name != 'pull_request'
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+        with:
+          platforms: linux/amd64,linux/arm64
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=staging,enable={{is_default_branch}}
+            type=sha,prefix=
+
+      - name: Build and push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: true
+          sbom: true
+
+  test:
+    name: Test image
+    runs-on: ubuntu-latest
+    needs: build
+    permissions:
+      contents: read
+      packages: read
+
+    steps:
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull image
+        run: |
+          IMAGE="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:staging"
+          docker pull "$IMAGE"
+          echo "IMAGE=$IMAGE" >> $GITHUB_ENV
+
+      - name: Test runs as non-root
+        run: |
+          USER_ID=$(docker run --rm --entrypoint id "$IMAGE" -u)
+          [ "$USER_ID" != "0" ]
+
+      - name: Test CLI
+        run: |
+          docker run --rm "$IMAGE" plex-stack-mcp --help
+          TOKEN=$(docker run --rm "$IMAGE" plex-stack-mcp --generate-token)
+          [ ${#TOKEN} -ge 32 ]
+
+      - name: Test refuses to start without an access key
+        run: |
+          for s in SONARR SONARR_ANIME RADARR RADARR_REMUX PROWLARR SEERR WIZARR; do
+            echo "${s}_URL=http://${s,,}.invalid"; echo "${s}_API_KEY=x"
+          done > test.env
+          printf '%s\n' QBT_URL=http://qbittorrent.invalid QBT_PASSWORD=x PLEX_TOKEN=x >> test.env
+          set +e
+          OUT=$(timeout 20 docker run --rm --env-file test.env "$IMAGE" 2>&1)
+          rc=$?
+          echo "$OUT"
+          [ "$rc" = "1" ] || { echo "attendu : refus de démarrer (code 1), obtenu : $rc"; exit 1; }
+          echo "$OUT" | grep -q MCP_AUTH_TOKEN || { echo "refus pour une autre raison que la clé"; exit 1; }
+
+      - name: Test server starts, is healthy and enforces the key
+        run: |
+          echo "MCP_AUTH_TOKEN=ci-test-key" >> test.env
+          docker run -d --name mcp -p 8765:8765 --env-file test.env "$IMAGE"
+          for i in $(seq 1 30); do
+            [ "$(docker inspect -f '{{.State.Health.Status}}' mcp)" = "healthy" ] && break
+            sleep 2
+          done
+          docker inspect -f '{{.State.Health.Status}}' mcp | grep -qx healthy || { docker logs mcp; exit 1; }
+          curl -fsS http://127.0.0.1:8765/healthz
+          INIT='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}'
+          H=(-H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream')
+          [ "$(curl -s -o /dev/null -w '%{http_code}' "${H[@]}" -d "$INIT" http://127.0.0.1:8765/mcp)" = "401" ]
+          [ "$(curl -s -o /dev/null -w '%{http_code}' "${H[@]}" -H 'Authorization: Bearer ci-test-key' -d "$INIT" http://127.0.0.1:8765/mcp)" = "200" ]
+          docker rm -f mcp
+
+  promote:
+    name: Promote to Latest
+    runs-on: ubuntu-latest
+    needs: test
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tag and push latest
+        # imagetools recopie le manifeste multi-architecture (amd64 + arm64) ;
+        # un « docker pull / tag / push » ne republierait que l'architecture du runner.
+        run: |
+          docker buildx imagetools create \
+            -t "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest" \
+            -t "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:1" \
+            "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:staging"
