@@ -1,57 +1,57 @@
-# Copie ce fichier en config.yaml et remplis-le.
-# Toutes les valeurs acceptent ${VARIABLE} ou ${VARIABLE:-defaut} : tu peux laisser les secrets
-# dans des variables d'environnement plutôt qu'en clair ici.
+# Copy this file to config.yaml and fill it in.
+# All values accept ${VARIABLE} or ${VARIABLE:-default}: you can keep secrets
+# in environment variables instead of in plain text here.
 
-# Options appliquées à toutes les instances (chaque instance peut les surcharger).
+# Options applied to all instances (each instance can override them).
 defaults:
   timeout: 30
-  verify_ssl: true            # false, ou chemin vers un certificat CA si ton proxy utilise une CA perso
-  # --- Authentification du reverse proxy (décommente ce qui correspond à ton setup) ---
-  # basic_auth:               # proxy protégé par mot de passe (Traefik basicAuth, Nginx auth_basic…)
-  #   username: moi
+  verify_ssl: true            # false, or path to a CA certificate if your proxy uses a custom CA
+  # --- Reverse proxy authentication (uncomment what matches your setup) ---
+  # basic_auth:               # password-protected proxy (Traefik basicAuth, Nginx auth_basic…)
+  #   username: me
   #   password: ${PROXY_PASSWORD}
-  # headers:                  # Cloudflare Access (service token), ou tout autre en-tête exigé
+  # headers:                  # Cloudflare Access (service token), or any other required header
   #   CF-Access-Client-Id: ${CF_ACCESS_CLIENT_ID}
   #   CF-Access-Client-Secret: ${CF_ACCESS_CLIENT_SECRET}
 
 instances:
-  # Le nom de l'instance est celui que Claude utilisera (paramètre `instance`).
-  # `type` est déduit du nom si celui-ci commence par le type (sonarr_anime -> sonarr).
+  # The instance name is the one Claude will use (the `instance` parameter).
+  # `type` is inferred from the name if it starts with the type (sonarr_anime -> sonarr).
 
   sonarr:
-    url: https://sonarr.mondomaine.fr          # Paramètres > Général > Clé API
+    url: https://sonarr.example.com          # Settings > General > API Key
     api_key: ${SONARR_API_KEY}
   sonarr_anime:
     type: sonarr
-    url: https://sonarr-anime.mondomaine.fr
+    url: https://sonarr-anime.example.com
     api_key: ${SONARR_ANIME_API_KEY}
 
   radarr:
-    url: https://radarr.mondomaine.fr
+    url: https://radarr.example.com
     api_key: ${RADARR_API_KEY}
   radarr_remux:
     type: radarr
-    url: https://radarr-remux.mondomaine.fr
+    url: https://radarr-remux.example.com
     api_key: ${RADARR_REMUX_API_KEY}
-    # read_only: true                          # pour interdire toute écriture sur une instance
+    # read_only: true                          # to block all writes on an instance
 
   prowlarr:
-    url: https://prowlarr.mondomaine.fr
+    url: https://prowlarr.example.com
     api_key: ${PROWLARR_API_KEY}
 
   qbittorrent:
-    url: https://qbit.mondomaine.fr
-    username: admin                            # laisse vide si l'auth est contournée pour ton IP
+    url: https://qbit.example.com
+    username: admin                            # leave empty if auth is bypassed for your IP
     password: ${QBIT_PASSWORD}
 
   plex:
-    url: https://plex.mondomaine.fr            # ou https://<ip>-<hash>.plex.direct:32400
-    token: ${PLEX_TOKEN}                       # voir README : "Trouver son token Plex"
+    url: https://plex.example.com            # or https://<ip>-<hash>.plex.direct:32400
+    token: ${PLEX_TOKEN}                       # see README: "Finding your Plex token"
 
   seerr:
-    url: https://seerr.mondomaine.fr           # Paramètres > Général > Clé API
+    url: https://seerr.example.com           # Settings > General > API Key
     api_key: ${SEERR_API_KEY}
 
   wizarr:
-    url: https://wizarr.mondomaine.fr          # Paramètres > Clés API
+    url: https://wizarr.example.com          # Settings > API Keys
     api_key: ${WIZARR_API_KEY}

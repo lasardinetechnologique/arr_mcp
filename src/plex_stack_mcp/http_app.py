@@ -46,8 +46,8 @@ class TokenAuth:
 def build_http_app(mcp: FastMCP, tokens: list[str], allowed_hosts: list[str] | None = None):
     """Application ASGI du mode streamable-http, protégée par TokenAuth si des clés sont fournies.
 
-    `allowed_hosts` : valeurs d'en-tête Host acceptées (ex. mcp.mondomaine.fr). Vide = pas de contrôle du Host
-    (la protection anti-DNS-rebinding n'a d'intérêt que pour un serveur sans authentification sur localhost).
+    `allowed_hosts`: accepted Host header values (e.g. mcp.example.com). Empty = no Host check
+    (DNS-rebinding protection only matters for an unauthenticated server on localhost).
     """
     if allowed_hosts:
         mcp.settings.transport_security = TransportSecuritySettings(

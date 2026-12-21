@@ -20,7 +20,7 @@ on:
       - 'config.docker.yaml'
       - '.github/workflows/build-and-push.yml'
   schedule:
-    # Chaque dimanche à 6 h UTC : reconstruit sur une image Python à jour
+    # Every Sunday at 06:00 UTC: rebuild on an up-to-date Python image
     - cron: '0 6 * * 0'
   workflow_dispatch:
 
@@ -51,7 +51,7 @@ jobs:
     name: Build and Push
     runs-on: ubuntu-latest
     needs: unit-tests
-    # Les pull requests sont testées mais ne publient rien
+    # Pull requests are tested but publish nothing
     if: github.event_name != 'pull_request'
     permissions:
       contents: read
@@ -142,8 +142,8 @@ jobs:
           OUT=$(timeout 20 docker run --rm --env-file test.env "$IMAGE" 2>&1)
           rc=$?
           echo "$OUT"
-          [ "$rc" = "1" ] || { echo "attendu : refus de démarrer (code 1), obtenu : $rc"; exit 1; }
-          echo "$OUT" | grep -q MCP_AUTH_TOKEN || { echo "refus pour une autre raison que la clé"; exit 1; }
+          [ "$rc" = "1" ] || { echo "expected: refusal to start (code 1), got: $rc"; exit 1; }
+          echo "$OUT" | grep -q MCP_AUTH_TOKEN || { echo "refused for a reason other than the key"; exit 1; }
 
       - name: Test server starts, is healthy and enforces the key
         run: |
@@ -181,8 +181,8 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Tag and push latest
-        # imagetools recopie le manifeste multi-architecture (amd64 + arm64) ;
-        # un « docker pull / tag / push » ne republierait que l'architecture du runner.
+        # imagetools copies the multi-architecture manifest (amd64 + arm64);
+        # a "docker pull / tag / push" would only republish the runner's architecture.
         run: |
           docker buildx imagetools create \
             -t "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest" \

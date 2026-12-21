@@ -1,10 +1,10 @@
-# Configuration du conteneur (copiée dans l'image sur /app/config.yaml). Tout vient des variables
-# d'environnement (fichier .env lu par docker compose) : voir .env.example.
-# Les URL peuvent être publiques (via ton reverse proxy) ou internes Docker (ex. http://sonarr:8989).
+# Container configuration (copied into the image at /app/config.yaml). Everything comes from
+# environment variables (.env file read by docker compose): see .env.example.
+# URLs can be public (via your reverse proxy) or internal Docker (e.g. http://sonarr:8989).
 
 defaults:
   timeout: 30
-  # Basic auth du reverse proxy, si les URL passent par un proxy protégé (laisse PROXY_USER vide sinon)
+  # Reverse proxy basic auth, if the URLs go through a protected proxy (otherwise leave PROXY_USER empty)
   basic_auth:
     username: ${PROXY_USER:-}
     password: ${PROXY_PASSWORD:-}
@@ -32,7 +32,7 @@ instances:
     username: ${QBT_USERNAME:-admin}
     password: ${QBT_PASSWORD}
   plex:
-    # Si Plex tourne sur la même machine, on le joint par l'hôte Docker.
+    # If Plex runs on the same machine, it is reached through the Docker host.
     url: ${PLEX_URL:-http://host.docker.internal:32400}
     token: ${PLEX_TOKEN}
     basic_auth: null

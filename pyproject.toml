@@ -1,7 +1,7 @@
 [project]
 name = "plex-stack-mcp"
 version = "0.1.0"
-description = "Serveur MCP pour piloter une stack Plex : Sonarr, Radarr, Prowlarr, qBittorrent, Plex, Seerr, Wizarr"
+description = "MCP server to drive a Plex stack: Sonarr, Radarr, Prowlarr, qBittorrent, Plex, Seerr, Wizarr"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
