@@ -9,7 +9,6 @@ on:
       - 'pyproject.toml'
       - 'src/**'
       - 'tests/**'
-      - 'config.docker.yaml'
       - '.github/workflows/build-and-push.yml'
   pull_request:
     paths:
@@ -17,7 +16,6 @@ on:
       - 'pyproject.toml'
       - 'src/**'
       - 'tests/**'
-      - 'config.docker.yaml'
       - '.github/workflows/build-and-push.yml'
   schedule:
     # Every Sunday at 06:00 UTC: rebuild on an up-to-date Python image
@@ -134,10 +132,13 @@ jobs:
 
       - name: Test refuses to start without an access key
         run: |
-          for s in SONARR SONARR_ANIME RADARR RADARR_REMUX PROWLARR SEERR WIZARR; do
-            echo "${s}_URL=http://${s,,}.invalid"; echo "${s}_API_KEY=x"
-          done > test.env
-          printf '%s\n' QBT_URL=http://qbittorrent.invalid QBT_PASSWORD=x PLEX_TOKEN=x >> test.env
+          {
+            echo "PLEX_STACK_INSTANCES=sonarr,tv_anime:sonarr,radarr,prowlarr,qbittorrent,plex,seerr,wizarr"
+            for s in SONARR TV_ANIME RADARR PROWLARR SEERR WIZARR; do
+              echo "${s}_URL=http://${s,,}.invalid"; echo "${s}_API_KEY=x"
+            done
+            printf '%s\n' QBITTORRENT_URL=http://qbittorrent.invalid PLEX_URL=http://plex.invalid PLEX_TOKEN=x
+          } > test.env
           set +e
           OUT=$(timeout 20 docker run --rm --env-file test.env "$IMAGE" 2>&1)
           rc=$?

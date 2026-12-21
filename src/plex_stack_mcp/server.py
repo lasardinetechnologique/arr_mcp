@@ -102,7 +102,7 @@ def main() -> None:
     import logging
     logging.getLogger("httpx").setLevel(logging.WARNING)
     parser = argparse.ArgumentParser(description="MCP server for the Plex stack")
-    parser.add_argument("--config", help="Path to config.yaml (otherwise $PLEX_STACK_CONFIG or ./config.yaml)")
+    parser.add_argument("--config", help="Path to a YAML config (otherwise $PLEX_STACK_INSTANCES, then $PLEX_STACK_CONFIG or ./config.yaml)")
     parser.add_argument("--transport", choices=["stdio", "streamable-http", "sse"], default="stdio")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)

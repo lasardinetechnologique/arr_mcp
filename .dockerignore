@@ -7,6 +7,5 @@ __pycache__
 .env
 config.yaml
 config.*.yaml
-!config.docker.yaml
 tests
 scripts

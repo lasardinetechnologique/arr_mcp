@@ -9,4 +9,3 @@ artwork/
 # configurations personnelles (seuls l'exemple et la config Docker sont versionnés)
 config.*.yaml
 !config.example.yaml
-!config.docker.yaml

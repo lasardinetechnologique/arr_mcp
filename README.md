@@ -60,12 +60,34 @@ It is rebuilt every Sunday to pick up Python base image updates.
    docker compose pull
    docker compose run --rm plex-stack-mcp plex-stack-mcp --generate-token   # -> MCP_AUTH_TOKEN in .env
    ```
-   Fill in the rest of `.env` (service keys, Plex token). `config.docker.yaml` reads everything from `.env`.
+   Fill in the rest of `.env`: the instances (see below), their URLs and keys.
 2. Run `docker compose up -d`, then `docker compose ps` should show `healthy`.
 3. Check the services from inside the container:
    `docker compose exec plex-stack-mcp plex-stack-mcp --check`
 4. Publish `http://127.0.0.1:8765` through your reverse proxy under a dedicated hostname (e.g. `https://mcp.example.com`, declared in
    `MCP_ALLOWED_HOSTS`). The MCP endpoint is `/mcp`; `/healthz` is public.
+
+### Instances: as many as you want, named as you want
+
+`PLEX_STACK_INSTANCES` lists the instances, comma-separated. The names are yours, and they are what
+Claude uses (the `instance` parameter, and in your requests: "add Frieren to sonarr_anime"):
+
+```dotenv
+PLEX_STACK_INSTANCES=sonarr,sonarr_anime,radarr,radarr_4k,films:radarr,prowlarr,qbittorrent,plex,seerr,wizarr
+```
+
+- **Type**: inferred from the start of the name (`sonarr_anime` → sonarr, `radarr-4k` → radarr).
+  Otherwise write `name:type` (`films:radarr`) or set `<NAME>_TYPE`.
+- **Variables**: each instance reads variables prefixed with its name in upper case, `-` becoming `_`
+  (`radarr-4k` → `RADARR_4K_URL`, `RADARR_4K_API_KEY`). The full list is in `.env.example`:
+  `_URL`, `_API_KEY` (*arr, Seerr, Wizarr), `_TOKEN` (Plex), `_USERNAME`/`_PASSWORD` (qBittorrent),
+  `_TYPE`, `_READ_ONLY`, `_VERIFY_SSL`, `_TIMEOUT`, `_BASIC_AUTH_USER`/`_BASIC_AUTH_PASSWORD` or `_BASIC_AUTH=false`.
+- **Secrets in files**: any variable also accepts a `_FILE` suffix (`SONARR_API_KEY_FILE=/run/secrets/sonarr`).
+- Several instances of the same type are fine: tools then require `instance`, and `stack_instances` lists them.
+- **YAML instead**: mount a config file (same format as `config.example.yaml`) and set
+  `PLEX_STACK_CONFIG=/app/config.yaml` without `PLEX_STACK_INSTANCES`.
+
+Run `docker compose exec plex-stack-mcp plex-stack-mcp --check` after any change: it lists every instance with its status.
 
 **Plex**: from the container, Plex is reached through the Docker host (`http://host.docker.internal:32400`), not through
 its public URL. If Plex is set to "Secure connections: Required", use the URL
