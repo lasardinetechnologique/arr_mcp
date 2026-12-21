@@ -6,8 +6,8 @@ import mimetypes
 from pathlib import Path
 from typing import Any, Literal
 
-from mcp.server.fastmcp import FastMCP
-from mcp.server.fastmcp.exceptions import ToolError
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
 from ..client import ServiceClient, confirm_or_preview, pick, require_write, tool
 from ..state import state
@@ -53,7 +53,7 @@ async def _lock(c: ServiceClient, rating_key: str, kind: Kind, locked: bool) -> 
                 params={"type": type_num, "id": rating_key, f"{field}.locked": int(locked)})
 
 
-def register(mcp: FastMCP) -> None:
+def register(mcp: MCPServer) -> None:
     @tool(mcp)
     async def plex_libraries(instance: str | None = None) -> list:
         """List the Plex libraries (section id, type, paths)."""

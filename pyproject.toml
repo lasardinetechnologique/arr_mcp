@@ -5,7 +5,7 @@ description = "MCP server to drive a Plex stack: Sonarr, Radarr, Prowlarr, qBitt
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-  "mcp>=1.10,<2",
+  "mcp>=2.4,<3",
   "httpx>=0.27",
   "pyyaml>=6",
 ]

@@ -32,14 +32,14 @@ async def main() -> None:
     stack = Stack(load_config(sys.argv[1]))
     mcp = build_server(stack)
     only = set(sys.argv[2:])
-    print(await mcp._tool_manager.call_tool("stack_health", {}, convert_result=False))
+    print((await mcp.call_tool("stack_health", {})).content[0].text)
     for name, client in stack.clients.items():
         if only and name not in only:
             continue
         for tool, args in READ_TOOLS[client.cfg.type]:
             args = {**args, "instance": name}
             try:
-                res = await mcp._tool_manager.call_tool(tool, args, convert_result=False)
+                res = (await mcp.call_tool(tool, args)).content[0].text
                 size = len(json.loads(res)) if res.startswith("[") else "-"
                 print(f"OK   {name:14} {tool:22} items={size}")
             except Exception as e:  # noqa: BLE001

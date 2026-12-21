@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
 from ..client import pick, require_write, tool
 from ..state import state
 
 
-def register(mcp: FastMCP) -> None:
+def register(mcp: MCPServer) -> None:
     @tool(mcp)
     async def prowlarr_indexers(instance: str | None = None) -> list:
         """List the Prowlarr indexers with their status (enabled, failing until…)."""

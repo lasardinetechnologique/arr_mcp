@@ -7,7 +7,7 @@ import os
 import secrets
 from urllib.parse import parse_qs
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse
@@ -43,26 +43,26 @@ class TokenAuth:
         await resp(scope, receive, send)
 
 
-def build_http_app(mcp: FastMCP, tokens: list[str], allowed_hosts: list[str] | None = None):
+def build_http_app(mcp: MCPServer, tokens: list[str], allowed_hosts: list[str] | None = None):
     """ASGI application for streamable-http mode, protected by TokenAuth if keys are provided.
 
     `allowed_hosts`: accepted Host header values (e.g. mcp.example.com). Empty = no Host check
     (DNS-rebinding protection only matters for an unauthenticated server on localhost).
     """
     if allowed_hosts:
-        mcp.settings.transport_security = TransportSecuritySettings(
+        security = TransportSecuritySettings(
             enable_dns_rebinding_protection=True,
             allowed_hosts=allowed_hosts,
             allowed_origins=[f"https://{h}" for h in allowed_hosts] + [f"http://{h}" for h in allowed_hosts],
         )
     else:
-        mcp.settings.transport_security = TransportSecuritySettings(enable_dns_rebinding_protection=False)
+        security = TransportSecuritySettings(enable_dns_rebinding_protection=False)
 
     async def healthz(_request: Request):
         return PlainTextResponse("ok")
 
     mcp.custom_route("/healthz", methods=["GET"])(healthz)
-    app = mcp.streamable_http_app()
+    app = mcp.streamable_http_app(transport_security=security)
     return TokenAuth(app, tokens) if tokens else app
 
 

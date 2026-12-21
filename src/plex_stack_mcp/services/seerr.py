@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
 from ..client import confirm_or_preview, pick, require_write, tool
 from ..state import state
@@ -36,7 +36,7 @@ def _request(r: dict) -> dict:
     }
 
 
-def register(mcp: FastMCP) -> None:
+def register(mcp: MCPServer) -> None:
     @tool(mcp)
     async def seerr_search(query: str, instance: str | None = None, page: int = 1) -> list:
         """Search movies/series in Seerr (TMDB) with their availability/request status."""

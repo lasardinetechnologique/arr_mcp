@@ -5,8 +5,8 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import Any, Literal
 
-from mcp.server.fastmcp import FastMCP
-from mcp.server.fastmcp.exceptions import ToolError
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
 from ..client import ServiceClient, confirm_or_preview, pick, require_write, tool
 from ..state import state
@@ -59,7 +59,7 @@ async def _defaults(c: ServiceClient, profile_id: int | None, root: str | None) 
     return profile_id, root
 
 
-def register(mcp: FastMCP) -> None:
+def register(mcp: MCPServer) -> None:
     # ------------------------------------------------------------------ common
     @tool(mcp)
     async def arr_config(instance: str | None = None) -> dict:

@@ -7,7 +7,7 @@ from typing import Any
 
 import httpx
 import pytest
-from mcp.server.fastmcp.exceptions import ToolError
+from mcp.server.mcpserver.exceptions import ToolError
 
 from plex_stack_mcp.client import Stack
 from plex_stack_mcp.config import load_config
@@ -69,8 +69,8 @@ def env(tmp_path, monkeypatch):
 
 async def call(mcp, name: str, **args) -> Any:
     """Call the tool and return its raw Python value (before MCP serialization)."""
-    raw = await mcp._tool_manager.call_tool(name, args, convert_result=False)
-    return json.loads(raw)
+    res = await mcp.call_tool(name, args)
+    return json.loads(res.content[0].text)
 
 
 def test_config_env_and_defaults(env):

@@ -8,9 +8,10 @@ import sys
 from contextlib import asynccontextmanager
 from typing import Any, Literal
 
-from mcp.server.fastmcp import FastMCP
-from mcp.server.fastmcp.exceptions import ToolError
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
+from . import __version__
 from .client import Stack, confirm_or_preview, require_write, tool
 from .config import load_config
 from .services import arr, plex, prowlarr, qbittorrent, seerr, wizarr
@@ -28,9 +29,9 @@ Control of the Plex stack: Sonarr, Radarr, Prowlarr, qBittorrent, Plex, Seerr, W
 """
 
 
-def build_server(stack: Stack | None = None) -> FastMCP:
+def build_server(stack: Stack | None = None) -> MCPServer:
     @asynccontextmanager
-    async def lifespan(_app: FastMCP):
+    async def lifespan(_app: MCPServer):
         # Runs for EVERY MCP session (one in stdio, several in HTTP): the Stack is shared
         # and lives as long as the process; do not close it here, or the end of one session
         # would break the others.
@@ -40,7 +41,7 @@ def build_server(stack: Stack | None = None) -> FastMCP:
 
     if stack is not None:
         state.stack = stack
-    mcp = FastMCP("plex-stack", instructions=INSTRUCTIONS, lifespan=lifespan)
+    mcp = MCPServer("plex-stack", instructions=INSTRUCTIONS, version=__version__, lifespan=lifespan)
 
     @tool(mcp)
     async def stack_instances() -> list:
@@ -130,7 +131,7 @@ def main() -> None:
             state.stack = stack
             mcp = build_server(stack)
             res = await mcp.call_tool("stack_health", {})
-            print(res[1]["result"] if isinstance(res, tuple) else res)
+            print(res.content[0].text)
             await stack.aclose()
         asyncio.run(check())
         return
@@ -140,9 +141,7 @@ def main() -> None:
         mcp.run(transport="stdio")
         return
     if args.transport == "sse":
-        mcp.settings.host = args.host
-        mcp.settings.port = args.port
-        mcp.run(transport="sse")
+        mcp.run(transport="sse", host=args.host, port=args.port)
         return
 
     import os

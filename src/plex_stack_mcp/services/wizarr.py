@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
 from ..client import confirm_or_preview, require_write, tool
 from ..state import state
 
 
-def register(mcp: FastMCP) -> None:
+def register(mcp: MCPServer) -> None:
     @tool(mcp)
     async def wizarr_users(instance: str | None = None, username: str | None = None,
                            email: str | None = None) -> Any:

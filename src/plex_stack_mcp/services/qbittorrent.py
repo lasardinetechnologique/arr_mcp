@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from mcp.server.fastmcp import FastMCP
-from mcp.server.fastmcp.exceptions import ToolError
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
 from ..client import ServiceClient, confirm_or_preview, pick, require_write, tool
 from ..state import state
@@ -28,7 +28,7 @@ async def _post_v5_fallback(c: ServiceClient, v4: str, v5: str, data: dict) -> A
         return await c.post(v4, data=data)
 
 
-def register(mcp: FastMCP) -> None:
+def register(mcp: MCPServer) -> None:
     @tool(mcp)
     async def qbit_list(
         instance: str | None = None,
