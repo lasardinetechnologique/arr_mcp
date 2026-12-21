@@ -1,7 +1,7 @@
-"""Test de fumée en LECTURE SEULE contre les vrais services.
+"""READ-ONLY smoke test against the real services.
 
-Usage : python scripts/smoke_readonly.py config.yaml [instance ...]
-N'appelle que des outils de lecture : aucune création, modification ni suppression.
+Usage: python scripts/smoke_readonly.py config.yaml [instance ...]
+Only calls read tools: no creation, modification or deletion.
 """
 
 import asyncio

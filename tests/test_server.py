@@ -1,4 +1,4 @@
-"""Tests hors ligne : les services sont simulés par httpx.MockTransport."""
+"""Offline tests: the services are simulated by httpx.MockTransport."""
 
 from __future__ import annotations
 
@@ -68,7 +68,7 @@ def env(tmp_path, monkeypatch):
 
 
 async def call(mcp, name: str, **args) -> Any:
-    """Appelle l'outil et renvoie sa valeur Python brute (avant sérialisation MCP)."""
+    """Call the tool and return its raw Python value (before MCP serialization)."""
     raw = await mcp._tool_manager.call_tool(name, args, convert_result=False)
     return json.loads(raw)
 
@@ -91,7 +91,7 @@ def test_missing_env_var(tmp_path, monkeypatch):
 
 async def test_ambiguous_instance_requires_name(env):
     mcp, router = env
-    with pytest.raises(ToolError, match="Plusieurs instances"):
+    with pytest.raises(ToolError, match="Multiple sonarr instances"):
         await call(mcp, "sonarr_list_series")
 
 
@@ -121,7 +121,7 @@ async def test_delete_series_preview_then_confirm(env):
 
 async def test_read_only_instance_blocks_writes(env):
     mcp, router = env
-    with pytest.raises(ToolError, match="lecture seule"):
+    with pytest.raises(ToolError, match="read-only"):
         await call(mcp, "radarr_search", movie_ids=[1], instance="radarr_remux")
     assert not router.calls
 
@@ -155,7 +155,7 @@ async def test_qbit_login_relogin_and_v5_fallback(env):
     router.on("POST", f"{base}/torrents/stop", stop)
     router.on("POST", f"{base}/torrents/pause", httpx.Response(200))
     await call(mcp, "qbit_action", action="pause", hashes=["abc", "def"])
-    assert len(logins) == 2  # connexion initiale + reconnexion après 403
+    assert len(logins) == 2  # initial login + re-login after 403
     [p] = router.find("POST", "/api/v2/torrents/pause")
     assert b"hashes=abc%7Cdef" in p.content
     assert p.headers["Referer"] == "https://qbit.example.test"

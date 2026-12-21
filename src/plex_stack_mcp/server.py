@@ -1,4 +1,4 @@
-"""Point d'entrée du serveur MCP plex-stack."""
+"""Entry point of the plex-stack MCP server."""
 
 from __future__ import annotations
 
@@ -17,23 +17,23 @@ from .services import arr, plex, prowlarr, qbittorrent, seerr, wizarr
 from .state import state
 
 INSTRUCTIONS = """\
-Pilotage de la stack Plex : Sonarr, Radarr, Prowlarr, qBittorrent, Plex, Seerr, Wizarr.
-- Commence par `stack_instances` pour connaître les noms d'instances (ex. sonarr, sonarr_anime,
-  radarr, radarr_remux). Le paramètre `instance` est obligatoire dès qu'un type a plusieurs instances.
-- Les outils destructeurs (suppression de séries/films/fichiers/torrents/utilisateurs/demandes)
-  renvoient d'abord un aperçu ; ne les relance avec confirm=true qu'après accord explicite de l'utilisateur.
-- Affiches Plex : trouve le ratingKey avec plex_search, puis plex_set_artwork_from_url ou
-  plex_upload_artwork_file (verrouillage automatique).
-- `stack_raw_api` donne accès à n'importe quelle route d'API non couverte par un outil dédié.
+Control of the Plex stack: Sonarr, Radarr, Prowlarr, qBittorrent, Plex, Seerr, Wizarr.
+- Start with `stack_instances` to learn the instance names (e.g. sonarr, sonarr_anime,
+  radarr, radarr_remux). The `instance` parameter is required whenever a type has several instances.
+- Destructive tools (deleting series/movies/files/torrents/users/requests)
+  return a preview first; only re-run them with confirm=true after the user explicitly agrees.
+- Plex posters: find the ratingKey with plex_search, then use plex_set_artwork_from_url or
+  plex_upload_artwork_file (automatic locking).
+- `stack_raw_api` gives access to any API route not covered by a dedicated tool.
 """
 
 
 def build_server(stack: Stack | None = None) -> FastMCP:
     @asynccontextmanager
     async def lifespan(_app: FastMCP):
-        # Exécuté à CHAQUE session MCP (une seule en stdio, plusieurs en HTTP) : la Stack est partagée
-        # et vit aussi longtemps que le processus ; ne pas la fermer ici, sinon la fin d'une session
-        # casserait les autres.
+        # Runs for EVERY MCP session (one in stdio, several in HTTP): the Stack is shared
+        # and lives as long as the process; do not close it here, or the end of one session
+        # would break the others.
         if state.stack is None:
             state.stack = stack or Stack(load_config())
         yield
@@ -44,13 +44,13 @@ def build_server(stack: Stack | None = None) -> FastMCP:
 
     @tool(mcp)
     async def stack_instances() -> list:
-        """Liste les instances configurées (nom, type, URL, lecture seule)."""
+        """List the configured instances (name, type, URL, read-only flag)."""
         return [{"name": c.cfg.name, "type": c.cfg.type, "url": c.cfg.url, "read_only": c.cfg.read_only}
                 for c in state.s().clients.values()]
 
     @tool(mcp)
     async def stack_health() -> list:
-        """Vérifie que chaque service répond à travers le reverse proxy (et renvoie sa version)."""
+        """Check that each service responds through the reverse proxy (and return its version)."""
         probes = {"sonarr": "/system/status", "radarr": "/system/status", "prowlarr": "/system/status",
                   "qbittorrent": "/app/version", "plex": "/identity", "seerr": "/status", "wizarr": "/version"}
 
@@ -78,12 +78,12 @@ def build_server(stack: Stack | None = None) -> FastMCP:
         form: dict[str, Any] | None = None,
         confirm: bool = False,
     ) -> Any:
-        """Appel brut à l'API d'une instance. `path` est relatif au préfixe d'API du service
-        (/api/v3 Sonarr/Radarr, /api/v1 Prowlarr/Seerr, /api Wizarr, /api/v2 qBittorrent, racine Plex).
-        Ex. : instance=sonarr_anime, GET /system/status. POST/PUT nécessitent l'écriture ; DELETE exige confirm=true."""
+        """Raw call to an instance's API. `path` is relative to the service's API prefix
+        (/api/v3 Sonarr/Radarr, /api/v1 Prowlarr/Seerr, /api Wizarr, /api/v2 qBittorrent, Plex root).
+        E.g.: instance=sonarr_anime, GET /system/status. POST/PUT require write access; DELETE requires confirm=true."""
         stack = state.s()
         if instance not in stack.clients:
-            raise ToolError(f"Instance inconnue '{instance}'. Disponibles : {sorted(stack.clients)}")
+            raise ToolError(f"Unknown instance '{instance}'. Available: {sorted(stack.clients)}")
         c = stack.clients[instance]
         if method != "GET":
             require_write(c)
@@ -100,17 +100,17 @@ def build_server(stack: Stack | None = None) -> FastMCP:
 def main() -> None:
     import logging
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    parser = argparse.ArgumentParser(description="Serveur MCP pour la stack Plex")
-    parser.add_argument("--config", help="Chemin du config.yaml (sinon $PLEX_STACK_CONFIG ou ./config.yaml)")
+    parser = argparse.ArgumentParser(description="MCP server for the Plex stack")
+    parser.add_argument("--config", help="Path to config.yaml (otherwise $PLEX_STACK_CONFIG or ./config.yaml)")
     parser.add_argument("--transport", choices=["stdio", "streamable-http", "sse"], default="stdio")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
-    parser.add_argument("--check", action="store_true", help="Vérifie la config et la connectivité puis quitte")
+    parser.add_argument("--check", action="store_true", help="Check the config and connectivity, then exit")
     parser.add_argument("--allowed-host", action="append", default=None,
-                        help="Nom d'hôte public accepté dans l'en-tête Host (répétable ; défaut : $MCP_ALLOWED_HOSTS)")
+                        help="Public hostname accepted in the Host header (repeatable; default: $MCP_ALLOWED_HOSTS)")
     parser.add_argument("--no-auth", action="store_true",
-                        help="Mode HTTP sans clé d'accès (déconseillé, uniquement derrière un proxy authentifiant)")
-    parser.add_argument("--generate-token", action="store_true", help="Affiche une nouvelle clé d'accès MCP et quitte")
+                        help="HTTP mode without an access key (not recommended, only behind an authenticating proxy)")
+    parser.add_argument("--generate-token", action="store_true", help="Print a new MCP access key and exit")
     args = parser.parse_args()
 
     if args.generate_token:
@@ -120,8 +120,8 @@ def main() -> None:
 
     try:
         config = load_config(args.config)
-    except Exception as e:  # message lisible dans les logs du client MCP
-        print(f"[plex-stack-mcp] configuration invalide : {e}", file=sys.stderr)
+    except Exception as e:  # readable message in the MCP client logs
+        print(f"[plex-stack-mcp] invalid configuration: {e}", file=sys.stderr)
         sys.exit(1)
 
     if args.check:
@@ -153,13 +153,13 @@ def main() -> None:
 
     tokens = tokens_from_env()
     if not tokens and not args.no_auth:
-        print("[plex-stack-mcp] mode HTTP : définis MCP_AUTH_TOKEN (génère-en une avec --generate-token), "
-              "ou passe --no-auth en connaissance de cause.", file=sys.stderr)
+        print("[plex-stack-mcp] HTTP mode: set MCP_AUTH_TOKEN (generate one with --generate-token), "
+              "or pass --no-auth if you know what you are doing.", file=sys.stderr)
         sys.exit(1)
     hosts = args.allowed_host or [h.strip() for h in os.environ.get("MCP_ALLOWED_HOSTS", "").split(",") if h.strip()]
     app = build_http_app(mcp, tokens, hosts)
-    print(f"[plex-stack-mcp] streamable-http sur http://{args.host}:{args.port}/mcp "
-          f"(auth : {'clé' if tokens else 'AUCUNE'}, hôtes : {hosts or 'tous'})", file=sys.stderr)
+    print(f"[plex-stack-mcp] streamable-http on http://{args.host}:{args.port}/mcp "
+          f"(auth: {'key' if tokens else 'NONE'}, hosts: {hosts or 'all'})", file=sys.stderr)
     uvicorn.run(app, host=args.host, port=args.port, proxy_headers=True, forwarded_allow_ips="*",
                 log_level="warning")
 

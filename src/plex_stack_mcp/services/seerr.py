@@ -39,7 +39,7 @@ def _request(r: dict) -> dict:
 def register(mcp: FastMCP) -> None:
     @tool(mcp)
     async def seerr_search(query: str, instance: str | None = None, page: int = 1) -> list:
-        """Recherche films/séries dans Seerr (TMDB) avec leur statut de disponibilité/demande."""
+        """Search movies/series in Seerr (TMDB) with their availability/request status."""
         c = state.s().get("seerr", instance)
         res = await c.get("/search", params={"query": query, "page": page})
         return [{"mediaType": r.get("mediaType"), "tmdbId": r.get("id"),
@@ -58,7 +58,7 @@ def register(mcp: FastMCP) -> None:
         skip: int = 0,
         requested_by_user_id: int | None = None,
     ) -> dict:
-        """Liste les demandes (par défaut celles en attente de validation)."""
+        """List requests (by default those pending approval)."""
         c = state.s().get("seerr", instance)
         res = await c.get("/request", params={"filter": filter, "sort": sort, "take": take, "skip": skip,
                                                "requestedBy": requested_by_user_id})
@@ -67,7 +67,7 @@ def register(mcp: FastMCP) -> None:
     @tool(mcp)
     async def seerr_request_action(request_id: int, action: Literal["approve", "decline", "retry"],
                                    instance: str | None = None) -> dict:
-        """Approuve, refuse ou relance une demande."""
+        """Approve, decline or retry a request."""
         c = state.s().get("seerr", instance)
         require_write(c)
         res = await c.post(f"/request/{request_id}/{action}")
@@ -85,8 +85,8 @@ def register(mcp: FastMCP) -> None:
         root_folder: str | None = None,
         user_id: int | None = None,
     ) -> dict:
-        """Crée une demande (séries : seasons=[1,2] ou vide pour toutes). server_id choisit l'instance
-        Sonarr/Radarr côté Seerr (ex. anime / remux)."""
+        """Create a request (series: seasons=[1,2] or empty for all). server_id selects the
+        Sonarr/Radarr instance on the Seerr side (e.g. anime / remux)."""
         c = state.s().get("seerr", instance)
         require_write(c)
         body: dict[str, Any] = {"mediaType": media_type, "mediaId": tmdb_id, "is4k": is4k}
@@ -100,7 +100,7 @@ def register(mcp: FastMCP) -> None:
 
     @tool(mcp)
     async def seerr_delete_request(request_id: int, instance: str | None = None, confirm: bool = False) -> Any:
-        """Supprime une demande. DESTRUCTIF : confirm=true requis."""
+        """Delete a request. DESTRUCTIVE: confirm=true required."""
         c = state.s().get("seerr", instance)
         require_write(c)
         if not confirm:
@@ -109,7 +109,7 @@ def register(mcp: FastMCP) -> None:
 
     @tool(mcp)
     async def seerr_media(media_type: Literal["movie", "tv"], tmdb_id: int, instance: str | None = None) -> dict:
-        """Fiche d'un film/série dans Seerr (statut, demandes associées, saisons)."""
+        """Details of a movie/series in Seerr (status, associated requests, seasons)."""
         c = state.s().get("seerr", instance)
         m = await c.get(f"/{media_type}/{tmdb_id}")
         mi = m.get("mediaInfo") or {}
@@ -121,7 +121,7 @@ def register(mcp: FastMCP) -> None:
 
     @tool(mcp)
     async def seerr_delete_media(media_id: int, instance: str | None = None, confirm: bool = False) -> Any:
-        """Efface les données d'un média dans Seerr (mediaId, pas tmdbId ; ne touche pas aux fichiers). DESTRUCTIF : confirm=true requis."""
+        """Erase a media's data in Seerr (mediaId, not tmdbId; does not touch files). DESTRUCTIVE: confirm=true required."""
         c = state.s().get("seerr", instance)
         require_write(c)
         if p := confirm_or_preview(confirm, "seerr_delete_media", {"mediaId": media_id}):
@@ -130,7 +130,7 @@ def register(mcp: FastMCP) -> None:
 
     @tool(mcp)
     async def seerr_users(instance: str | None = None, take: int = 50, skip: int = 0) -> list:
-        """Utilisateurs Seerr (id, nom, nombre de demandes, permissions)."""
+        """Seerr users (id, name, request count, permissions)."""
         c = state.s().get("seerr", instance)
         res = await c.get("/user", params={"take": take, "skip": skip, "sort": "displayname"})
         return [pick(u, ["id", "displayName", "email", "userType", "permissions", "requestCount",
@@ -139,7 +139,7 @@ def register(mcp: FastMCP) -> None:
     @tool(mcp)
     async def seerr_issues(instance: str | None = None, filter: Literal["open", "resolved", "all"] = "open",
                            take: int = 20, skip: int = 0) -> list:
-        """Signalements de problèmes (vidéo, audio, sous-titres…)."""
+        """Issue reports (video, audio, subtitles…)."""
         c = state.s().get("seerr", instance)
         res = await c.get("/issue", params={"filter": filter, "take": take, "skip": skip, "sort": "added"})
         kinds = {1: "video", 2: "audio", 3: "subtitles", 4: "other"}
@@ -155,7 +155,7 @@ def register(mcp: FastMCP) -> None:
     async def seerr_issue_update(issue_id: int, instance: str | None = None,
                                  status: Literal["open", "resolved"] | None = None,
                                  comment: str | None = None) -> dict:
-        """Commente et/ou change le statut d'un signalement."""
+        """Comment on and/or change the status of an issue."""
         c = state.s().get("seerr", instance)
         require_write(c)
         done: dict[str, Any] = {"issue_id": issue_id}

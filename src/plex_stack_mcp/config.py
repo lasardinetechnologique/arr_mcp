@@ -1,4 +1,4 @@
-"""Chargement de la configuration (YAML) des instances de la stack."""
+"""Loading of the stack instances' configuration (YAML)."""
 
 from __future__ import annotations
 
@@ -16,14 +16,14 @@ _ENV_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 
 
 def _expand_env(value: Any) -> Any:
-    """Remplace ${VAR} / ${VAR:-defaut} dans toutes les chaînes de la config."""
+    """Replace ${VAR} / ${VAR:-default} in all config strings."""
     if isinstance(value, str):
         def repl(m: re.Match) -> str:
             name, default = m.group(1), m.group(2)
             env = os.environ.get(name)
             if env is None:
                 if default is None:
-                    raise ValueError(f"Variable d'environnement manquante : {name}")
+                    raise ValueError(f"Missing environment variable: {name}")
                 return default
             return env
         return _ENV_RE.sub(repl, value)
@@ -43,7 +43,7 @@ class InstanceConfig:
     token: str | None = None        # Plex
     username: str | None = None     # qBittorrent
     password: str | None = None     # qBittorrent
-    # Options liées au reverse proxy
+    # Reverse proxy options
     headers: dict[str, str] = field(default_factory=dict)
     basic_auth: tuple[str, str] | None = None
     verify_ssl: bool | str = True
@@ -64,12 +64,12 @@ def _parse_instance(name: str, raw: dict[str, Any], defaults: dict[str, Any]) ->
     merged_headers = {**(defaults.get("headers") or {}), **(raw.get("headers") or {})}
     type_ = merged.get("type") or name.split("_")[0]
     if type_ not in SERVICE_TYPES:
-        raise ValueError(f"Instance '{name}': type inconnu '{type_}' (attendu : {sorted(SERVICE_TYPES)})")
+        raise ValueError(f"Instance '{name}': unknown type '{type_}' (expected: {sorted(SERVICE_TYPES)})")
     url = merged.get("url")
     if not url:
-        raise ValueError(f"Instance '{name}': 'url' est obligatoire")
+        raise ValueError(f"Instance '{name}': 'url' is required")
     ba = merged.get("basic_auth")
-    # username vide (ex. ${PROXY_USER:-}) = pas de basic auth : pratique pour les URL internes Docker
+    # empty username (e.g. ${PROXY_USER:-}) = no basic auth: handy for internal Docker URLs
     basic_auth = (str(ba["username"]), str(ba.get("password") or "")) if ba and ba.get("username") else None
     inst = InstanceConfig(
         name=name,
@@ -90,7 +90,7 @@ def _parse_instance(name: str, raw: dict[str, Any], defaults: dict[str, Any]) ->
         "seerr": "api_key", "wizarr": "api_key", "plex": "token",
     }.get(type_)
     if needs and not getattr(inst, needs):
-        raise ValueError(f"Instance '{name}' ({type_}): '{needs}' est obligatoire")
+        raise ValueError(f"Instance '{name}' ({type_}): '{needs}' is required")
     return inst
 
 
@@ -98,13 +98,13 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
     path = Path(path or os.environ.get("PLEX_STACK_CONFIG") or "config.yaml").expanduser()
     if not path.exists():
         raise FileNotFoundError(
-            f"Fichier de configuration introuvable : {path}. "
-            "Définis PLEX_STACK_CONFIG ou copie config.example.yaml en config.yaml."
+            f"Configuration file not found: {path}. "
+            "Set PLEX_STACK_CONFIG or copy config.example.yaml to config.yaml."
         )
     data = _expand_env(yaml.safe_load(path.read_text(encoding="utf-8")) or {})
     defaults = data.get("defaults") or {}
     raw_instances = data.get("instances") or {}
     if not raw_instances:
-        raise ValueError("La configuration ne déclare aucune instance (clé 'instances').")
+        raise ValueError("The configuration declares no instances ('instances' key).")
     instances = {name: _parse_instance(name, raw or {}, defaults) for name, raw in raw_instances.items()}
     return Config(instances=instances)

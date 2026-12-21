@@ -1,4 +1,4 @@
-"""Clients HTTP par instance (authentification propre à chaque service + reverse proxy)."""
+"""Per-instance HTTP clients (service-specific authentication + reverse proxy)."""
 
 from __future__ import annotations
 
@@ -35,7 +35,7 @@ class ServiceClient:
             headers["X-Plex-Client-Identifier"] = "plex-stack-mcp"
             headers["X-Plex-Product"] = "plex-stack-mcp"
         elif cfg.type == "qbittorrent":
-            # qBittorrent vérifie Referer/Origin derrière un proxy (protection CSRF)
+            # qBittorrent checks Referer/Origin behind a proxy (CSRF protection)
             headers["Referer"] = cfg.url
             headers["Origin"] = cfg.url
         self.http = httpx.AsyncClient(
@@ -55,7 +55,7 @@ class ServiceClient:
             if self._qbit_logged_in:
                 return
             if not self.cfg.username:
-                # Auth contournée (whitelist IP / localhost) : rien à faire
+                # Auth bypassed (IP whitelist / localhost): nothing to do
                 self._qbit_logged_in = True
                 return
             r = await self.http.post(
@@ -63,7 +63,7 @@ class ServiceClient:
                 data={"username": self.cfg.username, "password": self.cfg.password or ""},
             )
             if r.status_code != 200 or r.text.strip() != "Ok.":
-                raise ToolError(f"[{self.cfg.name}] échec de connexion qBittorrent : {r.status_code} {r.text[:200]}")
+                raise ToolError(f"[{self.cfg.name}] qBittorrent login failed: {r.status_code} {r.text[:200]}")
             self._qbit_logged_in = True
 
     async def request(
@@ -92,15 +92,15 @@ class ServiceClient:
                     files=files, content=content, headers=headers,
                 )
             except httpx.HTTPError as e:
-                raise ToolError(f"[{self.cfg.name}] erreur réseau sur {method} {path} : {e!r}") from e
+                raise ToolError(f"[{self.cfg.name}] network error on {method} {path}: {e!r}") from e
             if self.cfg.type == "qbittorrent" and r.status_code == 403 and attempt == 1:
-                self._qbit_logged_in = False  # session expirée
+                self._qbit_logged_in = False  # session expired
                 await self._qbit_login()
                 continue
             break
         if r.status_code >= 400:
             raise ToolError(
-                f"[{self.cfg.name}] HTTP {r.status_code} sur {method.upper()} {path} : {r.text[:500]}"
+                f"[{self.cfg.name}] HTTP {r.status_code} on {method.upper()} {path}: {r.text[:500]}"
             )
         if raw:
             return r
@@ -128,7 +128,7 @@ class ServiceClient:
 
 
 class Stack:
-    """Registre des clients ; résout le paramètre `instance` des outils."""
+    """Client registry; resolves the tools' `instance` parameter."""
 
     def __init__(self, config: Config, transport: httpx.AsyncBaseTransport | None = None):
         self.config = config
@@ -139,17 +139,17 @@ class Stack:
         if instance:
             client = self.clients.get(instance)
             if client is None:
-                raise ToolError(f"Instance inconnue '{instance}'. Disponibles : {sorted(self.clients)}")
+                raise ToolError(f"Unknown instance '{instance}'. Available: {sorted(self.clients)}")
             if client.cfg.type not in types:
-                raise ToolError(f"L'instance '{instance}' est de type {client.cfg.type}, attendu : {'/'.join(types)}")
+                raise ToolError(f"Instance '{instance}' is of type {client.cfg.type}, expected: {'/'.join(types)}")
             return client
         candidates = [c for c in self.clients.values() if c.cfg.type in types]
         if len(candidates) == 1:
             return candidates[0]
         if not candidates:
-            raise ToolError(f"Aucune instance de type {'/'.join(types)} configurée.")
+            raise ToolError(f"No {'/'.join(types)} instance configured.")
         raise ToolError(
-            f"Plusieurs instances {'/'.join(types)} : précise `instance` parmi "
+            f"Multiple {'/'.join(types)} instances: specify `instance` among "
             f"{sorted(c.cfg.name for c in candidates)}"
         )
 
@@ -159,18 +159,18 @@ class Stack:
 
 def require_write(client: ServiceClient) -> None:
     if client.cfg.read_only:
-        raise ToolError(f"L'instance '{client.cfg.name}' est configurée en lecture seule (read_only: true).")
+        raise ToolError(f"Instance '{client.cfg.name}' is configured as read-only (read_only: true).")
 
 
 def confirm_or_preview(confirm: bool, action: str, details: Any = None) -> dict | None:
-    """Les actions destructrices exigent confirm=True ; sinon on renvoie un aperçu."""
+    """Destructive actions require confirm=True; otherwise a preview is returned."""
     if confirm:
         return None
     return {
         "dry_run": True,
         "action": action,
         "details": details,
-        "message": "Action destructrice NON exécutée. Relance avec confirm=true après validation par l'utilisateur.",
+        "message": "Destructive action NOT executed. Re-run with confirm=true after the user has approved.",
     }
 
 
@@ -179,7 +179,7 @@ def pick(obj: dict, keys: list[str]) -> dict:
 
 
 def tool(mcp):
-    """Comme @mcp.tool(), mais renvoie toujours un seul bloc JSON compact (lisible et économe en tokens)."""
+    """Like @mcp.tool(), but always returns a single compact JSON block (readable and token-efficient)."""
     import functools
     import inspect
     import json as _json
@@ -191,13 +191,13 @@ def tool(mcp):
             res = await fn(*args, **kwargs)
             return _json.dumps(res, ensure_ascii=False, separators=(",", ":"), default=str)
 
-        # Résout les annotations dans le module d'origine (from __future__ import annotations)
+        # Resolve annotations in the original module (from __future__ import annotations)
         hints = typing.get_type_hints(fn)
         sig = inspect.signature(fn)
         params = [p.replace(annotation=hints.get(p.name, p.annotation)) for p in sig.parameters.values()]
         wrapper.__signature__ = sig.replace(parameters=params, return_annotation=str)
         wrapper.__annotations__ = {**{k: v for k, v in hints.items() if k != "return"}, "return": str}
         mcp.tool()(wrapper)
-        return fn  # la fonction d'origine reste appelable en Python
+        return fn  # the original function remains callable from Python
 
     return deco

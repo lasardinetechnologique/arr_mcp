@@ -1,4 +1,4 @@
-"""qBittorrent (API Web v2, compatible 4.x et 5.x)."""
+"""qBittorrent (Web API v2, compatible with 4.x and 5.x)."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ def _hashes(hashes: list[str]) -> str:
 
 
 async def _post_v5_fallback(c: ServiceClient, v4: str, v5: str, data: dict) -> Any:
-    """qBittorrent 5 a renommé pause/resume en stop/start."""
+    """qBittorrent 5 renamed pause/resume to stop/start."""
     try:
         return await c.post(v5, data=data)
     except ToolError as e:
@@ -40,7 +40,7 @@ def register(mcp: FastMCP) -> None:
         sort: str = "added_on",
         limit: int = 50,
     ) -> list:
-        """Liste les torrents (filtre d'état, catégorie, tag, texte)."""
+        """List torrents (state filter, category, tag, text)."""
         c = state.s().get("qbittorrent", instance)
         rows = await c.get("/torrents/info", params={"filter": filter, "category": category, "tag": tag,
                                                      "sort": sort, "reverse": "true"})
@@ -56,7 +56,7 @@ def register(mcp: FastMCP) -> None:
 
     @tool(mcp)
     async def qbit_torrent_details(torrent_hash: str, instance: str | None = None) -> dict:
-        """Propriétés, fichiers et trackers d'un torrent."""
+        """Properties, files and trackers of a torrent."""
         c = state.s().get("qbittorrent", instance)
         props = await c.get("/torrents/properties", params={"hash": torrent_hash})
         files = await c.get("/torrents/files", params={"hash": torrent_hash})
@@ -77,7 +77,7 @@ def register(mcp: FastMCP) -> None:
         tags: list[str] | None = None,
         paused: bool = False,
     ) -> Any:
-        """Ajoute des torrents par lien magnet ou URL .torrent."""
+        """Add torrents by magnet link or .torrent URL."""
         c = state.s().get("qbittorrent", instance)
         require_write(c)
         data = {"urls": "\n".join(urls), "category": category, "savepath": save_path,
@@ -93,7 +93,7 @@ def register(mcp: FastMCP) -> None:
         hashes: list[str],
         instance: str | None = None,
     ) -> Any:
-        """Action sur des torrents (liste vide = tous) : pause, reprise, revérification, réannonce, priorité, démarrage forcé."""
+        """Action on torrents (empty list = all): pause, resume, recheck, reannounce, priority, force start."""
         c = state.s().get("qbittorrent", instance)
         require_write(c)
         data = {"hashes": _hashes(hashes)}
@@ -110,11 +110,11 @@ def register(mcp: FastMCP) -> None:
     @tool(mcp)
     async def qbit_delete(hashes: list[str], instance: str | None = None, delete_files: bool = False,
                           confirm: bool = False) -> Any:
-        """Supprime des torrents (delete_files=true efface aussi les données). DESTRUCTIF : confirm=true requis."""
+        """Delete torrents (delete_files=true also erases the data). DESTRUCTIVE: confirm=true required."""
         c = state.s().get("qbittorrent", instance)
         require_write(c)
         if not hashes:
-            raise ToolError("Donne au moins un hash (la suppression de 'tous' n'est pas autorisée ici).")
+            raise ToolError("Provide at least one hash (deleting 'all' is not allowed here).")
         if not confirm:
             info = await c.get("/torrents/info", params={"hashes": _hashes(hashes)})
             return confirm_or_preview(False, "qbit_delete", {
@@ -124,13 +124,13 @@ def register(mcp: FastMCP) -> None:
 
     @tool(mcp)
     async def qbit_categories(instance: str | None = None) -> Any:
-        """Catégories (avec chemin d'enregistrement) et tags existants."""
+        """Existing categories (with save path) and tags."""
         c = state.s().get("qbittorrent", instance)
         return {"categories": await c.get("/torrents/categories"), "tags": await c.get("/torrents/tags")}
 
     @tool(mcp)
     async def qbit_set_category(hashes: list[str], category: str, instance: str | None = None) -> Any:
-        """Change la catégorie de torrents ('' pour retirer)."""
+        """Change the category of torrents ('' to remove)."""
         c = state.s().get("qbittorrent", instance)
         require_write(c)
         return await c.post("/torrents/setCategory", data={"hashes": _hashes(hashes), "category": category})
@@ -138,7 +138,7 @@ def register(mcp: FastMCP) -> None:
     @tool(mcp)
     async def qbit_tags(hashes: list[str], tags: list[str], mode: Literal["add", "remove"] = "add",
                         instance: str | None = None) -> Any:
-        """Ajoute ou retire des tags sur des torrents."""
+        """Add or remove tags on torrents."""
         c = state.s().get("qbittorrent", instance)
         require_write(c)
         path = "/torrents/addTags" if mode == "add" else "/torrents/removeTags"
@@ -146,7 +146,7 @@ def register(mcp: FastMCP) -> None:
 
     @tool(mcp)
     async def qbit_transfer(instance: str | None = None) -> dict:
-        """Vitesses globales, limites, mode vitesse alternative, version."""
+        """Global speeds, limits, alternative speed mode, version."""
         c = state.s().get("qbittorrent", instance)
         info = await c.get("/transfer/info")
         mode = await c.get("/transfer/speedLimitsMode")
@@ -162,7 +162,7 @@ def register(mcp: FastMCP) -> None:
         upload_limit_kib: int | None = None,
         alt_speed: bool | None = None,
     ) -> dict:
-        """Règle les limites globales (Kio/s, 0 = illimité) et/ou active/désactive la vitesse alternative."""
+        """Set the global limits (KiB/s, 0 = unlimited) and/or enable/disable alternative speed."""
         c = state.s().get("qbittorrent", instance)
         require_write(c)
         if download_limit_kib is not None:

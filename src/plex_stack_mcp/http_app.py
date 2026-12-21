@@ -1,4 +1,4 @@
-"""Mode HTTP (conteneur) : authentification par clé d'accès + route de santé."""
+"""HTTP mode (container): access-key authentication + health route."""
 
 from __future__ import annotations
 
@@ -16,8 +16,8 @@ PUBLIC_PATHS = {"/healthz"}
 
 
 class TokenAuth:
-    """Middleware ASGI : exige `Authorization: Bearer <clé>` (ou `?key=<clé>` pour les clients
-    qui ne savent pas envoyer d'en-tête, comme les connecteurs personnalisés de claude.ai)."""
+    """ASGI middleware: requires `Authorization: Bearer <key>` (or `?key=<key>` for clients
+    that cannot send a header, such as claude.ai custom connectors)."""
 
     def __init__(self, app, tokens: list[str]):
         self.app = app
@@ -38,13 +38,13 @@ class TokenAuth:
         query_key = (parse_qs(scope.get("query_string", b"").decode()).get("key") or [None])[0]
         if self._ok(bearer) or self._ok(query_key):
             return await self.app(scope, receive, send)
-        resp = JSONResponse({"error": "unauthorized", "message": "Clé d'accès MCP manquante ou invalide."},
+        resp = JSONResponse({"error": "unauthorized", "message": "Missing or invalid MCP access key."},
                             status_code=401, headers={"WWW-Authenticate": 'Bearer realm="plex-stack-mcp"'})
         await resp(scope, receive, send)
 
 
 def build_http_app(mcp: FastMCP, tokens: list[str], allowed_hosts: list[str] | None = None):
-    """Application ASGI du mode streamable-http, protégée par TokenAuth si des clés sont fournies.
+    """ASGI application for streamable-http mode, protected by TokenAuth if keys are provided.
 
     `allowed_hosts`: accepted Host header values (e.g. mcp.example.com). Empty = no Host check
     (DNS-rebinding protection only matters for an unauthenticated server on localhost).
@@ -67,7 +67,7 @@ def build_http_app(mcp: FastMCP, tokens: list[str], allowed_hosts: list[str] | N
 
 
 def tokens_from_env() -> list[str]:
-    """MCP_AUTH_TOKEN (une ou plusieurs clés séparées par des virgules) ou MCP_AUTH_TOKEN_FILE (secret Docker)."""
+    """MCP_AUTH_TOKEN (one or more comma-separated keys) or MCP_AUTH_TOKEN_FILE (Docker secret)."""
     raw = os.environ.get("MCP_AUTH_TOKEN", "")
     path = os.environ.get("MCP_AUTH_TOKEN_FILE")
     if path and os.path.exists(path):

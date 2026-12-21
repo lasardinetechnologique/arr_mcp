@@ -1,4 +1,4 @@
-"""Sonarr / Radarr (plusieurs instances : sonarr, sonarr_anime, radarr, radarr_remux…)."""
+"""Sonarr / Radarr (multiple instances: sonarr, sonarr_anime, radarr, radarr_remux…)."""
 
 from __future__ import annotations
 
@@ -49,21 +49,21 @@ async def _defaults(c: ServiceClient, profile_id: int | None, root: str | None) 
     if profile_id is None:
         profiles = await c.get("/qualityprofile")
         if not profiles:
-            raise ToolError("Aucun profil de qualité trouvé")
+            raise ToolError("No quality profile found")
         profile_id = profiles[0]["id"]
     if root is None:
         roots = await c.get("/rootfolder")
         if not roots:
-            raise ToolError("Aucun dossier racine trouvé")
+            raise ToolError("No root folder found")
         root = roots[0]["path"]
     return profile_id, root
 
 
 def register(mcp: FastMCP) -> None:
-    # ------------------------------------------------------------------ communs
+    # ------------------------------------------------------------------ common
     @tool(mcp)
     async def arr_config(instance: str | None = None) -> dict:
-        """Profils de qualité, dossiers racine et tags d'une instance Sonarr/Radarr (utile avant un ajout)."""
+        """Quality profiles, root folders and tags of a Sonarr/Radarr instance (useful before adding)."""
         c = state.s().get(ARR, instance)
         profiles = await c.get("/qualityprofile")
         roots = await c.get("/rootfolder")
@@ -77,7 +77,7 @@ def register(mcp: FastMCP) -> None:
 
     @tool(mcp)
     async def arr_queue(instance: str | None = None, page_size: int = 50) -> dict:
-        """File de téléchargement d'une instance Sonarr/Radarr (statut, progression, erreurs)."""
+        """Download queue of a Sonarr/Radarr instance (status, progress, errors)."""
         c = state.s().get(ARR, instance)
         params = {"pageSize": page_size, "includeUnknownSeriesItems": "true", "includeUnknownMovieItems": "true"}
         if c.cfg.type == "sonarr":
@@ -110,7 +110,7 @@ def register(mcp: FastMCP) -> None:
         skip_redownload: bool = False,
         confirm: bool = False,
     ) -> Any:
-        """Retire des éléments de la file (option : supprimer du client torrent, blacklister la release). DESTRUCTIF : confirm=true requis."""
+        """Remove items from the queue (optionally delete from the torrent client, blocklist the release). DESTRUCTIVE: confirm=true required."""
         c = state.s().get(ARR, instance)
         require_write(c)
         if p := confirm_or_preview(confirm, "queue_remove", {"instance": c.cfg.name, "ids": queue_ids,
@@ -125,7 +125,7 @@ def register(mcp: FastMCP) -> None:
 
     @tool(mcp)
     async def arr_calendar(instance: str | None = None, start: str | None = None, end: str | None = None) -> list:
-        """Calendrier des sorties (dates ISO AAAA-MM-JJ ; par défaut aujourd'hui → +7 jours)."""
+        """Release calendar (ISO dates YYYY-MM-DD; default: today → +7 days)."""
         c = state.s().get(ARR, instance)
         start = start or date.today().isoformat()
         end = end or (date.today() + timedelta(days=7)).isoformat()
@@ -142,7 +142,7 @@ def register(mcp: FastMCP) -> None:
 
     @tool(mcp)
     async def arr_history(instance: str | None = None, page_size: int = 30, event_type: str | None = None) -> list:
-        """Historique récent (grabs, imports, échecs…). event_type ex. : grabbed, downloadFolderImported, downloadFailed."""
+        """Recent history (grabs, imports, failures…). event_type e.g.: grabbed, downloadFolderImported, downloadFailed."""
         c = state.s().get(ARR, instance)
         params: dict[str, Any] = {"pageSize": page_size, "sortKey": "date", "sortDirection": "descending"}
         if c.cfg.type == "sonarr":
@@ -169,7 +169,7 @@ def register(mcp: FastMCP) -> None:
     @tool(mcp)
     async def arr_wanted(instance: str | None = None, kind: Literal["missing", "cutoff"] = "missing",
                          page_size: int = 50) -> Any:
-        """Éléments manquants ou sous le seuil de qualité (cutoff) d'une instance Sonarr/Radarr."""
+        """Missing items or items below the quality cutoff of a Sonarr/Radarr instance."""
         c = state.s().get(ARR, instance)
         path = "/wanted/missing" if kind == "missing" else "/wanted/cutoff"
         params: dict[str, Any] = {"pageSize": page_size, "monitored": "true", "sortKey": "airDateUtc" if c.cfg.type == "sonarr" else "title"}
@@ -178,7 +178,7 @@ def register(mcp: FastMCP) -> None:
         try:
             w = await c.get(path, params=params)
         except ToolError:
-            if c.cfg.type == "radarr" and kind == "missing":  # anciennes versions de Radarr
+            if c.cfg.type == "radarr" and kind == "missing":  # older Radarr versions
                 movies = await c.get("/movie")
                 miss = [_movie_summary(m) for m in movies if m.get("monitored") and not m.get("hasFile")]
                 return {"total": len(miss), "records": miss[:page_size]}
@@ -196,7 +196,7 @@ def register(mcp: FastMCP) -> None:
 
     @tool(mcp)
     async def arr_command(name: str, instance: str | None = None, payload: dict | None = None) -> Any:
-        """Lance une commande Sonarr/Radarr. Ex. : RssSync, RefreshSeries {seriesId}, RescanSeries,
+        """Run a Sonarr/Radarr command. E.g.: RssSync, RefreshSeries {seriesId}, RescanSeries,
         MissingEpisodeSearch, CutoffUnmetEpisodeSearch, RefreshMovie {movieIds}, MissingMoviesSearch,
         RenameFiles, Backup, ApplicationUpdate."""
         c = state.s().get(ARR, instance)
@@ -207,11 +207,11 @@ def register(mcp: FastMCP) -> None:
     @tool(mcp)
     async def arr_release_search(instance: str | None = None, episode_id: int | None = None,
                                  movie_id: int | None = None, limit: int = 25) -> list:
-        """Recherche interactive de releases (comme le bouton 'recherche manuelle'). Donne episode_id (Sonarr) ou movie_id (Radarr)."""
+        """Interactive release search (like the 'manual search' button). Provide episode_id (Sonarr) or movie_id (Radarr)."""
         c = state.s().get(ARR, instance)
         params = {"episodeId": episode_id} if c.cfg.type == "sonarr" else {"movieId": movie_id}
         if not any(params.values()):
-            raise ToolError("episode_id (Sonarr) ou movie_id (Radarr) requis")
+            raise ToolError("episode_id (Sonarr) or movie_id (Radarr) required")
         rels = await c.get("/release", params=params)
         rels.sort(key=lambda r: (not r.get("approved"), -(r.get("customFormatScore") or 0), -(r.get("seeders") or 0)))
         return [{
@@ -224,7 +224,7 @@ def register(mcp: FastMCP) -> None:
 
     @tool(mcp)
     async def arr_release_grab(guid: str, indexer_id: int, instance: str | None = None) -> Any:
-        """Télécharge une release trouvée par arr_release_search."""
+        """Download a release found by arr_release_search."""
         c = state.s().get(ARR, instance)
         require_write(c)
         return await c.post("/release", json={"guid": guid, "indexerId": indexer_id})
@@ -232,7 +232,7 @@ def register(mcp: FastMCP) -> None:
     # ------------------------------------------------------------------ Sonarr
     @tool(mcp)
     async def sonarr_lookup(term: str, instance: str | None = None) -> list:
-        """Cherche une série à ajouter (titre, ou 'tvdb:12345'). Indique si elle est déjà présente."""
+        """Search for a series to add (title, or 'tvdb:12345'). Indicates whether it is already present."""
         c = state.s().get("sonarr", instance)
         res = await c.get("/series/lookup", params={"term": term})
         return [{"title": s.get("title"), "year": s.get("year"), "tvdbId": s.get("tvdbId"),
@@ -243,7 +243,7 @@ def register(mcp: FastMCP) -> None:
     @tool(mcp)
     async def sonarr_list_series(instance: str | None = None, search: str | None = None,
                                  only_missing: bool = False) -> list:
-        """Liste les séries d'une instance Sonarr (filtre texte optionnel, ou seulement celles incomplètes)."""
+        """List the series of a Sonarr instance (optional text filter, or only incomplete ones)."""
         c = state.s().get("sonarr", instance)
         rows = [_series_summary(s) for s in await c.get("/series")]
         if search:
@@ -254,7 +254,7 @@ def register(mcp: FastMCP) -> None:
 
     @tool(mcp)
     async def sonarr_get_series(series_id: int, instance: str | None = None) -> dict:
-        """Détails d'une série Sonarr."""
+        """Details of a Sonarr series."""
         c = state.s().get("sonarr", instance)
         s = await c.get(f"/series/{series_id}")
         out = _series_summary(s)
@@ -275,13 +275,13 @@ def register(mcp: FastMCP) -> None:
         tags: list[int] | None = None,
         search_now: bool = True,
     ) -> dict:
-        """Ajoute une série à Sonarr (profil et dossier racine par défaut = les premiers de l'instance ;
-        series_type par défaut 'anime' si l'instance s'appelle *anime*)."""
+        """Add a series to Sonarr (default profile and root folder = the first ones of the instance;
+        series_type defaults to 'anime' if the instance name contains 'anime')."""
         c = state.s().get("sonarr", instance)
         require_write(c)
         found = await c.get("/series/lookup", params={"term": f"tvdb:{tvdb_id}"})
         if not found:
-            raise ToolError(f"Aucune série trouvée pour tvdb:{tvdb_id}")
+            raise ToolError(f"No series found for tvdb:{tvdb_id}")
         s = found[0]
         if s.get("id"):
             return {"already_added": True, "series": _series_summary(s)}
@@ -307,8 +307,8 @@ def register(mcp: FastMCP) -> None:
         new_path: str | None = None,
         move_files: bool = False,
     ) -> dict:
-        """Modifie une série : surveillance, profil, type, tags, surveillance par saison
-        (ex. {"1": false, "2": true}), chemin (move_files=true pour déplacer les fichiers)."""
+        """Update a series: monitoring, profile, type, tags, per-season monitoring
+        (e.g. {"1": false, "2": true}), path (move_files=true to move the files)."""
         c = state.s().get("sonarr", instance)
         require_write(c)
         s = await c.get(f"/series/{series_id}")
@@ -332,7 +332,7 @@ def register(mcp: FastMCP) -> None:
     @tool(mcp)
     async def sonarr_delete_series(series_id: int, instance: str | None = None, delete_files: bool = False,
                                    add_import_exclusion: bool = False, confirm: bool = False) -> Any:
-        """Supprime une série de Sonarr (delete_files=true efface aussi les fichiers du disque). DESTRUCTIF : confirm=true requis."""
+        """Delete a series from Sonarr (delete_files=true also erases the files from disk). DESTRUCTIVE: confirm=true required."""
         c = state.s().get("sonarr", instance)
         require_write(c)
         s = await c.get(f"/series/{series_id}")
@@ -344,7 +344,7 @@ def register(mcp: FastMCP) -> None:
 
     @tool(mcp)
     async def sonarr_episodes(series_id: int, instance: str | None = None, season: int | None = None) -> list:
-        """Épisodes d'une série (avec id d'épisode, id de fichier, qualité)."""
+        """Episodes of a series (with episode id, file id, quality)."""
         c = state.s().get("sonarr", instance)
         eps = await c.get("/episode", params={"seriesId": series_id, "seasonNumber": season, "includeEpisodeFile": "true"})
         return [{"id": e.get("id"), "code": f"S{e.get('seasonNumber', 0):02}E{e.get('episodeNumber', 0):02}",
@@ -355,7 +355,7 @@ def register(mcp: FastMCP) -> None:
 
     @tool(mcp)
     async def sonarr_set_episodes_monitored(episode_ids: list[int], monitored: bool, instance: str | None = None) -> Any:
-        """Active/désactive la surveillance d'épisodes."""
+        """Enable/disable monitoring of episodes."""
         c = state.s().get("sonarr", instance)
         require_write(c)
         return await c.put("/episode/monitor", json={"episodeIds": episode_ids, "monitored": monitored})
@@ -363,7 +363,7 @@ def register(mcp: FastMCP) -> None:
     @tool(mcp)
     async def sonarr_search(series_id: int, instance: str | None = None, season: int | None = None,
                             episode_ids: list[int] | None = None) -> Any:
-        """Lance une recherche automatique : série entière, une saison, ou des épisodes précis."""
+        """Start an automatic search: whole series, one season, or specific episodes."""
         c = state.s().get("sonarr", instance)
         require_write(c)
         if episode_ids:
@@ -378,7 +378,7 @@ def register(mcp: FastMCP) -> None:
     @tool(mcp)
     async def sonarr_delete_episode_files(episode_file_ids: list[int], instance: str | None = None,
                                           confirm: bool = False) -> Any:
-        """Supprime des fichiers d'épisodes du disque. DESTRUCTIF : confirm=true requis."""
+        """Delete episode files from disk. DESTRUCTIVE: confirm=true required."""
         c = state.s().get("sonarr", instance)
         require_write(c)
         if p := confirm_or_preview(confirm, "delete_episode_files", {"instance": c.cfg.name, "ids": episode_file_ids}):
@@ -388,7 +388,7 @@ def register(mcp: FastMCP) -> None:
     # ------------------------------------------------------------------ Radarr
     @tool(mcp)
     async def radarr_lookup(term: str, instance: str | None = None) -> list:
-        """Cherche un film à ajouter (titre, 'tmdb:603' ou 'imdb:tt0133093'). Indique s'il est déjà présent."""
+        """Search for a movie to add (title, 'tmdb:603' or 'imdb:tt0133093'). Indicates whether it is already present."""
         c = state.s().get("radarr", instance)
         res = await c.get("/movie/lookup", params={"term": term})
         return [{"title": m.get("title"), "year": m.get("year"), "tmdbId": m.get("tmdbId"),
@@ -398,7 +398,7 @@ def register(mcp: FastMCP) -> None:
     @tool(mcp)
     async def radarr_list_movies(instance: str | None = None, search: str | None = None,
                                  only_missing: bool = False) -> list:
-        """Liste les films d'une instance Radarr (filtre texte optionnel, ou seulement les manquants surveillés)."""
+        """List the movies of a Radarr instance (optional text filter, or only monitored missing ones)."""
         c = state.s().get("radarr", instance)
         rows = [_movie_summary(m) for m in await c.get("/movie")]
         if search:
@@ -409,7 +409,7 @@ def register(mcp: FastMCP) -> None:
 
     @tool(mcp)
     async def radarr_get_movie(movie_id: int, instance: str | None = None) -> dict:
-        """Détails d'un film Radarr (dont le fichier présent)."""
+        """Details of a Radarr movie (including the existing file)."""
         c = state.s().get("radarr", instance)
         m = await c.get(f"/movie/{movie_id}")
         out = _movie_summary(m)
@@ -427,12 +427,12 @@ def register(mcp: FastMCP) -> None:
         tags: list[int] | None = None,
         search_now: bool = True,
     ) -> dict:
-        """Ajoute un film à Radarr (profil et dossier racine par défaut = les premiers de l'instance)."""
+        """Add a movie to Radarr (default profile and root folder = the first ones of the instance)."""
         c = state.s().get("radarr", instance)
         require_write(c)
         found = await c.get("/movie/lookup", params={"term": f"tmdb:{tmdb_id}"})
         if not found:
-            raise ToolError(f"Aucun film trouvé pour tmdb:{tmdb_id}")
+            raise ToolError(f"No movie found for tmdb:{tmdb_id}")
         m = found[0]
         if m.get("id"):
             return {"already_added": True, "movie": _movie_summary(m)}
@@ -454,7 +454,7 @@ def register(mcp: FastMCP) -> None:
         new_path: str | None = None,
         move_files: bool = False,
     ) -> dict:
-        """Modifie un film : surveillance, profil, disponibilité minimale, tags, chemin."""
+        """Update a movie: monitoring, profile, minimum availability, tags, path."""
         c = state.s().get("radarr", instance)
         require_write(c)
         m = await c.get(f"/movie/{movie_id}")
@@ -468,7 +468,7 @@ def register(mcp: FastMCP) -> None:
     @tool(mcp)
     async def radarr_delete_movie(movie_id: int, instance: str | None = None, delete_files: bool = False,
                                   add_import_exclusion: bool = False, confirm: bool = False) -> Any:
-        """Supprime un film de Radarr (delete_files=true efface aussi le fichier). DESTRUCTIF : confirm=true requis."""
+        """Delete a movie from Radarr (delete_files=true also erases the file). DESTRUCTIVE: confirm=true required."""
         c = state.s().get("radarr", instance)
         require_write(c)
         m = await c.get(f"/movie/{movie_id}")
@@ -480,7 +480,7 @@ def register(mcp: FastMCP) -> None:
 
     @tool(mcp)
     async def radarr_search(movie_ids: list[int], instance: str | None = None) -> Any:
-        """Lance une recherche automatique pour un ou plusieurs films."""
+        """Start an automatic search for one or more movies."""
         c = state.s().get("radarr", instance)
         require_write(c)
         res = await c.post("/command", json={"name": "MoviesSearch", "movieIds": movie_ids})
@@ -488,7 +488,7 @@ def register(mcp: FastMCP) -> None:
 
     @tool(mcp)
     async def radarr_delete_movie_file(movie_file_id: int, instance: str | None = None, confirm: bool = False) -> Any:
-        """Supprime le fichier d'un film du disque (le film reste dans Radarr). DESTRUCTIF : confirm=true requis."""
+        """Delete a movie's file from disk (the movie stays in Radarr). DESTRUCTIVE: confirm=true required."""
         c = state.s().get("radarr", instance)
         require_write(c)
         if p := confirm_or_preview(confirm, "delete_movie_file", {"instance": c.cfg.name, "movie_file_id": movie_file_id}):

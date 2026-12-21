@@ -1,4 +1,4 @@
-"""État global : la Stack est créée au démarrage du serveur (ou injectée par les tests)."""
+"""Global state: the Stack is created at server startup (or injected by tests)."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ class _State:
 
     def s(self) -> Stack:
         if self.stack is None:
-            raise RuntimeError("Stack non initialisée")
+            raise RuntimeError("Stack not initialized")
         return self.stack
 
 

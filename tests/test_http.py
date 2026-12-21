@@ -1,4 +1,4 @@
-"""Mode HTTP (conteneur) : clé d'accès, en-tête Host, sessions multiples, config Docker."""
+"""HTTP mode (container): access key, Host header, multiple sessions, Docker config."""
 
 from __future__ import annotations
 
@@ -40,13 +40,13 @@ def test_requires_token(stack):
         assert c.post("/mcp", json=INIT, headers=ACCEPT).status_code == 401
         bad = {**ACCEPT, "Authorization": "Bearer nope"}
         assert c.post("/mcp", json=INIT, headers=bad).status_code == 401
-        assert c.get("/healthz").text == "ok"  # route de santé publique
+        assert c.get("/healthz").text == "ok"  # public health route
 
 
 def test_bearer_and_query_key_accepted_behind_proxy_host(stack):
     with _client(stack, ["s3cret"]) as c:
         r = c.post("/mcp", json=INIT, headers={**ACCEPT, "Authorization": "Bearer s3cret"})
-        assert r.status_code == 200, r.text  # plus de « 421 Invalid Host header » derrière un reverse proxy
+        assert r.status_code == 200, r.text  # no more "421 Invalid Host header" behind a reverse proxy
         r = c.post("/mcp?key=s3cret", json=INIT, headers=ACCEPT)
         assert r.status_code == 200, r.text
 
@@ -58,7 +58,7 @@ def test_allowed_hosts_enforced(stack):
 
 
 def test_second_session_still_works_after_first_ends(stack):
-    """La fin d'une session ne doit pas fermer les clients partagés par les autres."""
+    """The end of one session must not close the clients shared by the others."""
     with _client(stack, ["k"]) as c:
         h = {**ACCEPT, "Authorization": "Bearer k"}
         for _ in range(2):
