@@ -1,0 +1,108 @@
+"""Automatic search of a poster showing only the title."""
+
+from __future__ import annotations
+
+import json
+
+import httpx
+import pytest
+from mcp.server.mcpserver.exceptions import ToolError
+
+from plex_stack_mcp import posters
+from plex_stack_mcp.client import Stack
+from plex_stack_mcp.config import Config, InstanceConfig
+from plex_stack_mcp.server import build_server
+from plex_stack_mcp.state import state
+
+TITLES = ["Dune: Part Two", "Dune : Deuxième partie"]
+
+
+@pytest.mark.parametrize("text, ok", [
+    ("DUNE\nDEUXIEME PARTIE", True), ("Dune", True), ("dune: part two", True), ("", False), ("Part", False),
+    ("Dune 2024", False), ("Dune Long live the fighters", False),
+])
+def test_matches_title(text, ok):
+    assert posters.matches_title(text, TITLES) is ok
+
+
+def test_matches_non_latin_title():
+    assert posters.matches_title("千と千尋の 神隠し", ["千と千尋の神隠し"])
+
+
+@pytest.fixture
+def env(monkeypatch):
+    for k, v in {"TMDB_API_KEY": "tk", "OPENROUTER_API_KEY": "ok", "POSTER_LANGUAGES": "fr"}.items():
+        monkeypatch.setenv(k, v)
+    plex: list[httpx.Request] = []
+    reads: dict[str, dict] = {}  # image content -> what the model answers
+
+    def outside(r: httpx.Request) -> httpx.Response:
+        if r.url.host == "api.themoviedb.org":
+            assert r.url.params["api_key"] == "tk"
+            if r.url.path.endswith("/images"):
+                assert r.url.params["include_image_language"] == "fr,en"
+                return httpx.Response(200, json={"posters": [
+                    {"file_path": "/en.jpg", "iso_639_1": "en", "vote_average": 9},
+                    {"file_path": "/fr1.jpg", "iso_639_1": "fr", "vote_average": 5},
+                    {"file_path": "/fr2.jpg", "iso_639_1": "fr", "vote_average": 4}]})
+            return httpx.Response(200, json={"title": TITLES[0], "original_title": TITLES[0], "original_language": "en",
+                "translations": {"translations": [{"iso_639_1": "fr", "data": {"title": TITLES[1]}}]}})
+        if r.url.host == "image.tmdb.org":
+            return httpx.Response(200, content=r.url.path.split("/")[-1].encode(), headers={"content-type": "image/jpeg"})
+        body = json.loads(r.content)
+        import base64
+        image = base64.b64decode(body["messages"][0]["content"][1]["image_url"]["url"].split(",")[1]).decode()
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(reads[image])}}]})
+
+    def server(r: httpx.Request) -> httpx.Response:
+        plex.append(r)
+        if r.url.path == "/photo/:/transcode":
+            return httpx.Response(200, content=b"current", headers={"content-type": "image/jpeg"})
+        return httpx.Response(200, json={"MediaContainer": {"Metadata": [
+            {"ratingKey": "1", "type": "movie", "title": "Dune", "year": 2024, "thumb": "/t", "librarySectionID": 1,
+             "Guid": [{"id": "imdb://tt1"}, {"id": "tmdb://693134"}]}]}})
+
+    monkeypatch.setattr(posters, "transport", httpx.MockTransport(outside))
+    cfg = InstanceConfig(name="plex", type="plex", url="https://plex.example.test", token="t")
+    yield build_server(Stack(Config({"plex": cfg}), transport=httpx.MockTransport(server))), plex, reads
+    state.stack = None
+
+
+def read(title="Dune", other=(), confidence=0.97):
+    return {"title_text": title, "other_texts": list(other), "confidence": confidence}
+
+
+def writes(plex):
+    return [(r.method, r.url.path, r.url.params.get("url")) for r in plex if r.method != "GET"]
+
+
+async def test_sure_match_is_applied_and_locked(env):
+    mcp, plex, reads = env
+    reads.update({"fr1.jpg": read(other=["Long live the fighters"]), "fr2.jpg": read(), "en.jpg": read()})
+    out = (await mcp.call_tool("plex_find_poster", {"rating_key": "1"})).content
+    assert out[0].text.startswith("Applied and locked") and out[1].type == "image"
+    done = writes(plex)
+    assert done[0] == ("POST", "/library/metadata/1/posters", "https://image.tmdb.org/t/p/original/fr2.jpg")
+    assert done[1][0] == "PUT" and len(done) == 2
+
+
+async def test_unsure_is_only_proposed(env):
+    mcp, plex, reads = env
+    reads.update({"fr1.jpg": read(other=["2024"]), "fr2.jpg": read(confidence=0.6), "en.jpg": read(title="Arrakis")})
+    out = (await mcp.call_tool("plex_find_poster", {"rating_key": "1"})).content
+    assert "nothing changed" in out[0].text and "fr2.jpg" in out[1].text and len(out) == 7
+    assert not writes(plex)
+
+
+async def test_current_poster_kept(env):
+    mcp, plex, reads = env
+    reads["current"] = read()
+    out = (await mcp.call_tool("plex_find_poster", {"rating_key": "1", "keep_if_ok": True})).content
+    assert "now locked" in out[0].text and [w[0] for w in writes(plex)] == ["PUT"]
+
+
+async def test_missing_key(env, monkeypatch):
+    mcp, _, _ = env
+    monkeypatch.delenv("TMDB_API_KEY")
+    with pytest.raises(ToolError, match="TMDB_API_KEY"):
+        await mcp.call_tool("plex_find_poster", {"rating_key": "1"})

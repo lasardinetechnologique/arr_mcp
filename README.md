@@ -6,7 +6,7 @@ A custom MCP server to drive your whole Plex stack from Claude:
 
 Also covers **Tautulli** (watch statistics), **Scrutiny** (disk health) and the stack's **Docker containers** (status, logs, restart).
 
-97 tools, read and write. Destructive actions require explicit confirmation.
+98 tools, read and write. Destructive actions require explicit confirmation.
 
 ## Installation (Windows)
 
@@ -160,7 +160,7 @@ In Plex Web, open a movie, then `⋯` > *Get Info* > *View XML*: the URL ends wi
 | Radarr | `radarr_lookup`, `radarr_list_movies`, `radarr_get_movie`, `radarr_add_movie`, `radarr_update_movie`, `radarr_delete_movie`, `radarr_search`, `radarr_delete_movie_file` |
 | Prowlarr | `prowlarr_indexers`, `prowlarr_test_indexers`, `prowlarr_set_indexer_enabled`, `prowlarr_search`, `prowlarr_grab`, `prowlarr_applications`, `prowlarr_sync_apps` |
 | qBittorrent | `qbit_list`, `qbit_torrent_details`, `qbit_add`, `qbit_action`, `qbit_delete`, `qbit_categories`, `qbit_set_category`, `qbit_tags`, `qbit_transfer`, `qbit_set_limits` |
-| Plex | `plex_login`, `plex_libraries`, `plex_scan_library`, `plex_search`, `plex_list_library`, `plex_get_item`, `plex_list_artwork`, `plex_view_posters`, `plex_review_posters`, `plex_set_artwork_from_url`, `plex_upload_artwork_file`, `plex_select_artwork`, `plex_lock_artwork`, `plex_refresh_item`, `plex_mark_watched`, `plex_sessions`, `plex_recently_added`, `plex_empty_trash`, `plex_delete_item` |
+| Plex | `plex_login`, `plex_libraries`, `plex_scan_library`, `plex_search`, `plex_list_library`, `plex_get_item`, `plex_list_artwork`, `plex_view_posters`, `plex_review_posters`, `plex_find_poster`, `plex_set_artwork_from_url`, `plex_upload_artwork_file`, `plex_select_artwork`, `plex_lock_artwork`, `plex_refresh_item`, `plex_mark_watched`, `plex_sessions`, `plex_recently_added`, `plex_empty_trash`, `plex_delete_item` |
 | Seerr | `seerr_search`, `seerr_requests`, `seerr_request_action`, `seerr_create_request`, `seerr_delete_request`, `seerr_media`, `seerr_delete_media`, `seerr_users`, `seerr_issues`, `seerr_issue_update` |
 | Wizarr | `wizarr_users`, `wizarr_set_user_enabled`, `wizarr_extend_user`, `wizarr_set_user_expiry`, `wizarr_reset_password`, `wizarr_delete_user`, `wizarr_invitations`, `wizarr_create_invitation`, `wizarr_delete_invitation`, `wizarr_libraries_and_servers`, `wizarr_activity`, `wizarr_status` |
 | Tautulli | `tautulli_stats`, `tautulli_history`, `tautulli_users`, `tautulli_library_usage` |
@@ -183,6 +183,18 @@ In Plex Web, open a movie, then `⋯` > *Get Info* > *View XML*: the URL ends wi
 `plex_upload_artwork_file` uploads a file that exists on the PC running the MCP. In both cases the field
 is then **locked** (`lock=true` by default), so Plex doesn't put its own poster back on a refresh.
 This works for movies, shows, seasons, episodes (thumbnail) and collections. `kind="art"` targets the background.
+
+**Title-only posters**: `plex_find_poster` looks for a poster on TMDB showing nothing but the title. A vision model on OpenRouter
+transcribes each candidate, and the server compares the text with the known titles. A sure match is applied and locked; otherwise
+the closest ones are shown so that you can decide. Posters are sent to OpenRouter, nothing else. Settings:
+
+| Variable | Meaning |
+|---|---|
+| `TMDB_API_KEY` | required, free (themoviedb.org > Settings > API) |
+| `OPENROUTER_API_KEY` | required |
+| `POSTER_LANGUAGES` | accepted title languages besides the original one, in order (default `en`) |
+| `POSTER_MODEL` | vision model (default `mistralai/mistral-5-nano`) |
+| `POSTER_MIN_CONFIDENCE` | below this, you are asked (default `0.9`) |
 
 ### What has no dedicated tool (reachable via `stack_raw_api`)
 

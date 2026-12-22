@@ -10,6 +10,7 @@ from typing import Any, Literal
 from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
+from .. import posters
 from ..client import ServiceClient, confirm_or_preview, pick, require_write, tool
 from ..state import state
 
@@ -209,6 +210,67 @@ def register(mcp: MCPServer) -> None:
         return [head, *await _gallery(c, [
             (f"rating_key={m.get('ratingKey')} {m.get('title')} ({m.get('year')})"
              + (f" original title: {m['originalTitle']}" if m.get("originalTitle") else ""), m.get("thumb")) for m in page])]
+
+    @mcp.tool(structured_output=False)
+    async def plex_find_poster(rating_key: str, keep_if_ok: bool = False, apply: bool = True,
+                               exclude_urls: list[str] | None = None, max_checked: int = 10,
+                               instance: str | None = None) -> list[Any]:
+        """Replace the poster of a movie or show with one showing only its title. Searches TMDB, and a vision model reads
+        the text of each candidate. A sure match is applied and locked right away; otherwise the best candidates are
+        returned as images: ask the user, then use plex_set_artwork_from_url.
+        keep_if_ok=true first checks the current poster, and just locks it if it is fine (useful to go through a library).
+        If the user dislikes a result, call again with its URL in exclude_urls. apply=false only proposes."""
+        c = state.s().get("plex", instance)
+        if apply:
+            require_write(c)
+        m = await _meta(c, rating_key)
+        kind = {"movie": "movie", "show": "tv"}.get(m.get("type", ""))
+        tmdb_id = next((g["id"].removeprefix("tmdb://") for g in m.get("Guid") or []
+                        if str(g.get("id")).startswith("tmdb://")), None)
+        if not kind or not tmdb_id:
+            raise ToolError("Only movies and shows matched with TMDB are supported.")
+        name = f"{m.get('title')} ({m.get('year')})"
+        movie = await posters.find(kind, tmdb_id)
+        if keep_if_ok and m.get("thumb"):
+            r = await c.get("/photo/:/transcode", raw=True, headers={"Accept": "image/*"},
+                            params={"url": m["thumb"], "width": 780, "height": 1170, "minSize": 1, "upscale": 0})
+            ctype = r.headers.get("content-type", "").split(";")[0]
+            verdict = await posters.judge(r.content, ctype, movie.titles)
+            if verdict.sure:
+                if apply:
+                    await _lock(c, rating_key, "poster", True)
+                return [f"{name}: the current poster is fine{', now locked' if apply else ''}. {verdict.summary()}"]
+        todo = [p for p in movie.candidates if p["url"] not in (exclude_urls or [])][:max(1, min(max_checked, 20))]
+        checked: list[tuple[dict, posters.Verdict, Image]] = []
+        failures: list[str] = []
+        for i in range(0, len(todo), 4):  # by small batches, best candidates first: stop at the first sure one
+            async def check(p: dict) -> tuple[dict, posters.Verdict, Image]:
+                data, ctype = await posters.download(p["preview"])
+                return p, await posters.judge(data, ctype, movie.titles), Image(data=data, format=ctype.removeprefix("image/"))
+            for res in await asyncio.gather(*(check(p) for p in todo[i:i + 4]), return_exceptions=True):
+                if isinstance(res, ToolError):
+                    failures.append(str(res))
+                elif isinstance(res, BaseException):
+                    raise res
+                else:
+                    checked.append(res)
+            if best := next((x for x in checked if x[1].sure), None):
+                p, verdict, image = best
+                head = f"{name}: url={p['url']} language={p['language']} {verdict.summary()}"
+                if not apply:
+                    return [f"Proposal for {head}", image]
+                await c.post(f"/library/metadata/{rating_key}/posters", params={"url": p["url"]})
+                await _lock(c, rating_key, "poster", True)
+                return [f"Applied and locked. {head}", image]
+        if failures and not checked:
+            raise ToolError(f"No poster could be checked: {failures[0]}")
+        # nothing sure: show the closest ones, title only first, then the least extra text
+        checked.sort(key=lambda x: (not x[1].ok, len(x[1].other), -x[1].confidence))
+        out: list[Any] = [f"{name}: no sure match among {len(checked)} posters checked ({len(movie.candidates)} on TMDB), "
+                          "nothing changed. " + ("Closest ones:" if checked else "")]
+        for p, verdict, image in checked[:3]:
+            out += [f"url={p['url']} language={p['language']} {verdict.summary()}", image]
+        return out
 
     @tool(mcp)
     async def plex_set_artwork_from_url(rating_key: str, url: str, kind: Kind = "poster", lock: bool = True,
