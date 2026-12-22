@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any, Literal
 
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from .. import media
@@ -74,6 +74,18 @@ def register(mcp: MCPServer) -> None:
         `problems` lists the contradictions with its name (fake 4K, missing French audio, truncated file, sample…).
         An empty list means that nothing abnormal was seen in the headers; the whole video is not decoded."""
         return await media.analyze(path, expected_minutes)
+
+    @mcp.tool(structured_output=False)
+    async def media_screenshots(path: str, count: int = 4, at_minutes: list[float] | None = None) -> list[Any]:
+        """SEE frames of a video file (8 at most), to check that it is the right movie or episode, its picture quality,
+        burnt-in subtitles or a watermark. Spread over the video, or at the given minutes. Reads only."""
+        out: list[Any] = []
+        for minute, image in await media.screenshots(path, count, at_minutes):
+            if image:
+                out += [f"at {minute:g} min", Image(data=image, format="jpeg")]
+            else:
+                out.append(f"at {minute:g} min: no readable frame (after the end, incomplete or damaged file)")
+        return out
 
     @tool(mcp)
     async def arr_import_check(instance: str | None = None, download_id: str | None = None, folder: str | None = None,

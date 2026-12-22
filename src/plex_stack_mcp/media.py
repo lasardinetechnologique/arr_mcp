@@ -171,3 +171,46 @@ async def analyze(path: str, expected_minutes: float | None = None, name: str | 
     except (OSError, RuntimeError) as e:
         raise ToolError(f"Cannot read {p.name}: {getattr(e, 'strerror', None) or type(e).__name__}") from None
     return info | {"problems": findings(f"{name or ''} {p.name}", info, expected_minutes)}
+
+
+# HDR frames look grey and washed out unless they are converted
+TONEMAP = ("zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,"
+           "zscale=t=bt709:m=bt709:r=tv,format=yuv420p")
+
+
+async def _frame(path: Path, seconds: float, hdr: bool) -> bytes:
+    """One JPEG frame; empty if there is nothing readable at this position."""
+    filters = (TONEMAP + "," if hdr else "") + "scale='min(1280,iw*sar)':-2,setsar=1"
+    proc = await asyncio.create_subprocess_exec(
+        "ffmpeg", "-nostdin", "-v", "error", "-threads", "2", "-protocol_whitelist", "file", "-ss", f"{seconds:.2f}",
+        "-i", f"file:{path}", "-map", "0:v:0", "-frames:v", "1", "-vf", filters, "-c:v", "mjpeg", "-q:v", "4",
+        "-pix_fmt", "yuvj420p", "-f", "image2pipe", "pipe:1",
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(), 60)
+    except TimeoutError:
+        return b""
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
+    return out
+
+
+async def screenshots(path: str, count: int, at_minutes: list[float] | None) -> list[tuple[float, bytes]]:
+    """(minute, JPEG) pairs, spread over the video unless given; an empty JPEG means an unreadable position."""
+    p = allowed(path)
+    info = await analyze(path)
+    if not info.get("video"):
+        raise ToolError(f"No video track in {p.name}")
+    if at_minutes:
+        moments = [max(0.0, float(m)) for m in at_minutes[:8]]
+    else:
+        count = max(1, min(count, 8))
+        # between 10% and 85%: neither the opening logos nor the end credits
+        moments = [info["minutes"] * (0.1 + 0.75 * (i + 0.5) / count) for i in range(count)]
+    try:
+        # one at a time: spare the disks
+        return [(round(m, 1), await _frame(p, m * 60, bool(info["video"]["hdr"]))) for m in moments]
+    except FileNotFoundError:
+        raise ToolError("ffmpeg is not installed on the MCP server") from None

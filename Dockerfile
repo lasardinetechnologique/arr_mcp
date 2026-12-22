@@ -2,12 +2,13 @@ FROM python:3.15-slim
 
 ENV MCP_DATA_DIR=/data PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 WORKDIR /app
-# Needed by the MediaInfo library bundled with pymediainfo
-RUN apt-get update && apt-get install -y --no-install-recommends libpsl5t64 && rm -rf /var/lib/apt/lists/*
+# libpsl: needed by the MediaInfo library bundled with pymediainfo; ffmpeg: screenshots
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libpsl5t64 && rm -rf /var/lib/apt/lists/*
 COPY pyproject.toml README.md ./
 COPY src ./src
 RUN pip install . && useradd --system --uid 10001 --no-create-home mcp && install -d -o mcp -g mcp -m 700 /data && \
-    python -c "from pymediainfo import MediaInfo; assert MediaInfo.can_parse()"
+    python -c "from pymediainfo import MediaInfo; assert MediaInfo.can_parse()" && \
+    ffprobe -version >/dev/null && ffmpeg -hide_banner -filters | grep -q " zscale "
 
 USER mcp
 EXPOSE 8765

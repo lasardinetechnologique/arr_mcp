@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import subprocess
 
 import httpx
 import pytest
@@ -135,3 +137,17 @@ async def test_files(env, tmp_path):
             await mcp.call_tool("media_files", {"path": str(bad)})
     with pytest.raises(ToolError, match="Outside"):
         await mcp.call_tool("media_analyze", {"path": str(dl / "link.mkv")})
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
+async def test_screenshots(env, tmp_path):
+    mcp, _, _ = env
+    video = tmp_path / "dl" / "it's 100% [a].mkv"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=1920x800:r=5:d=12", "-c:v", "mpeg4", str(video)],
+                   check=True)
+    out = (await mcp.call_tool("media_screenshots", {"path": str(video), "count": 2})).content
+    assert [c.type for c in out] == ["text", "image", "text", "image"] and out[1].data != out[3].data
+    out = (await mcp.call_tool("media_screenshots", {"path": str(video), "at_minutes": [9]})).content
+    assert "no readable frame" in out[0].text and len(out) == 1
+    with pytest.raises(ToolError, match="Outside"):
+        await mcp.call_tool("media_screenshots", {"path": "/etc/passwd"})
