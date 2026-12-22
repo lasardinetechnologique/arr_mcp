@@ -32,6 +32,24 @@ def _series_summary(s: dict) -> dict:
     return out
 
 
+def _languages(value: str | None) -> str | None:
+    """"fre/fre/eng" -> "fre/eng"."""
+    return "/".join(dict.fromkeys(x.strip() for x in (value or "").split("/") if x.strip())) or None
+
+
+def _file_languages(f: dict) -> dict:
+    """Languages of the tracks really present in the file (read by Sonarr/Radarr, not guessed from its name)."""
+    info = f.get("mediaInfo") or {}
+    return {"audio": _languages(info.get("audioLanguages")), "subtitles": _languages(info.get("subtitles"))}
+
+
+def _audio_tracks(f: dict) -> list[str]:
+    """One line per track, e.g. "fre, VFF, EAC3 5.1": the title often tells VFF, VFQ or VO apart."""
+    return [", ".join(str(x) for x in (t.get("language"), t.get("title"),
+                                       f"{t.get('codec') or ''} {t.get('channels') or ''}".strip()) if x)
+            for t in (f.get("mediaInfo") or {}).get("audioStreams") or []]
+
+
 def _movie_summary(m: dict) -> dict:
     out = pick(m, MOVIE_KEYS)
     mf = m.get("movieFile")
@@ -41,6 +59,7 @@ def _movie_summary(m: dict) -> dict:
             "path": mf.get("relativePath"),
             "size": mf.get("size"),
             "quality": ((mf.get("quality") or {}).get("quality") or {}).get("name"),
+            **_file_languages(mf),
         }
     return out
 
@@ -344,13 +363,14 @@ def register(mcp: MCPServer) -> None:
 
     @tool(mcp)
     async def sonarr_episodes(series_id: int, instance: str | None = None, season: int | None = None) -> list:
-        """Episodes of a series (with episode id, file id, quality)."""
+        """Episodes of a series (with episode id, file id, quality, audio and subtitle languages of the file)."""
         c = state.s().get("sonarr", instance)
         eps = await c.get("/episode", params={"seriesId": series_id, "seasonNumber": season, "includeEpisodeFile": "true"})
         return [{"id": e.get("id"), "code": f"S{e.get('seasonNumber', 0):02}E{e.get('episodeNumber', 0):02}",
                  "title": e.get("title"), "airDate": e.get("airDate"), "monitored": e.get("monitored"),
                  "hasFile": e.get("hasFile"), "episodeFileId": e.get("episodeFileId") or None,
-                 "quality": (((e.get("episodeFile") or {}).get("quality") or {}).get("quality") or {}).get("name")}
+                 "quality": (((e.get("episodeFile") or {}).get("quality") or {}).get("quality") or {}).get("name"),
+                 **(_file_languages(e["episodeFile"]) if e.get("episodeFile") else {})}
                 for e in eps]
 
     @tool(mcp)
@@ -398,7 +418,8 @@ def register(mcp: MCPServer) -> None:
     @tool(mcp)
     async def radarr_list_movies(instance: str | None = None, search: str | None = None,
                                  only_missing: bool = False) -> list:
-        """List the movies of a Radarr instance (optional text filter, or only monitored missing ones)."""
+        """List the movies of a Radarr instance, with the audio and subtitle languages of their file
+        (optional text filter, or only monitored missing ones)."""
         c = state.s().get("radarr", instance)
         rows = [_movie_summary(m) for m in await c.get("/movie")]
         if search:
@@ -409,11 +430,14 @@ def register(mcp: MCPServer) -> None:
 
     @tool(mcp)
     async def radarr_get_movie(movie_id: int, instance: str | None = None) -> dict:
-        """Details of a Radarr movie (including the existing file)."""
+        """Details of a Radarr movie, including the existing file: quality, audio tracks (language, title such as
+        VFF or VFQ, codec), subtitle languages, date added, release name."""
         c = state.s().get("radarr", instance)
         m = await c.get(f"/movie/{movie_id}")
         out = _movie_summary(m)
         out["overview"] = m.get("overview")
+        if mf := m.get("movieFile"):
+            out["file"] |= {"audio_tracks": _audio_tracks(mf), **pick(mf, ["dateAdded", "releaseGroup", "sceneName"])}
         return out
 
     @tool(mcp)

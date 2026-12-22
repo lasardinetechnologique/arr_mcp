@@ -236,3 +236,33 @@ async def test_wizarr_create_invitation_body(env):
     await call(mcp, "wizarr_create_invitation", server_ids=[1], expires_in_days=None)
     body = json.loads(router.find("POST", "/api/invitations")[1].content)
     assert body == {"server_ids": [1], "expires_in_days": None, "duration": "unlimited", "unlimited": True}
+
+
+FILE = {"id": 3, "relativePath": "f.mkv", "size": 1, "dateAdded": "2026-12-22T15:00:00Z", "releaseGroup": "GRP",
+        "quality": {"quality": {"name": "WEBRip-2160p"}},
+        "mediaInfo": {"audioLanguages": "fre/fre/eng", "subtitles": "fre/eng/fre", "audioStreams": [
+            {"language": "fre", "title": "VFF", "codec": "EAC3", "channels": 5.1}, {"language": "eng", "codec": "AC3"}]}}
+
+
+async def test_radarr_file_languages(env):
+    mcp, router = env
+    movie = {"id": 7, "title": "Dune", "hasFile": True, "movieFile": FILE}
+    base = "https://radarr.example.test/api/v3/movie"
+    router.on("GET", base, [movie, {"id": 8, "title": "No file"}, {"id": 9, "title": "Not analyzed", "movieFile": {"id": 4}}])
+    router.on("GET", f"{base}/7", movie)
+    router.on("GET", f"{base}/8", {"id": 8, "title": "No file"})
+    rows = await call(mcp, "radarr_list_movies", instance="radarr")
+    assert (rows[0]["file"]["audio"], rows[0]["file"]["subtitles"]) == ("fre/eng", "fre/eng")
+    assert "file" not in rows[1] and rows[2]["file"]["audio"] is None
+    file = (await call(mcp, "radarr_get_movie", movie_id=7, instance="radarr"))["file"]
+    assert file["audio_tracks"] == ["fre, VFF, EAC3 5.1", "eng, AC3"] and file["releaseGroup"] == "GRP"
+    assert "file" not in await call(mcp, "radarr_get_movie", movie_id=8, instance="radarr")
+
+
+async def test_sonarr_episode_languages(env):
+    mcp, router = env
+    router.on("GET", "https://sonarr.example.test/api/v3/episode", [
+        {"id": 1, "seasonNumber": 1, "episodeNumber": 1, "hasFile": True, "episodeFile": FILE},
+        {"id": 2, "seasonNumber": 1, "episodeNumber": 2, "hasFile": False}])
+    first, second = await call(mcp, "sonarr_episodes", series_id=1, instance="sonarr")
+    assert (first["audio"], first["subtitles"]) == ("fre/eng", "fre/eng") and "audio" not in second
