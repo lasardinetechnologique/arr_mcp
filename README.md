@@ -6,7 +6,7 @@ A custom MCP server to drive your whole Plex stack from Claude:
 
 Also covers **Tautulli** (watch statistics), **Scrutiny** (disk health) and the stack's **Docker containers** (status, logs, restart).
 
-99 tools, read and write. Destructive actions require explicit confirmation.
+103 tools, read and write. Destructive actions require explicit confirmation.
 
 ## Installation (Windows)
 
@@ -155,7 +155,8 @@ In Plex Web, open a movie, then `⋯` > *Get Info* > *View XML*: the URL ends wi
 | Area | Tools |
 |---|---|
 | General | `stack_instances`, `stack_health`, `stack_raw_api` (any API route) |
-| Sonarr and Radarr (shared) | `arr_config`, `arr_queue`, `arr_queue_remove`, `arr_calendar`, `arr_history`, `arr_wanted`, `arr_command`, `arr_release_search`, `arr_release_grab` |
+| Sonarr and Radarr (shared) | `arr_config`, `arr_queue`, `arr_queue_remove`, `arr_calendar`, `arr_history`, `arr_wanted`, `arr_command`, `arr_release_search`, `arr_release_grab`, `arr_import_check`, `arr_import_files` |
+| Files | `media_files`, `media_analyze` |
 | Sonarr | `sonarr_lookup`, `sonarr_list_series`, `sonarr_get_series`, `sonarr_add_series`, `sonarr_update_series`, `sonarr_delete_series`, `sonarr_episodes`, `sonarr_set_episodes_monitored`, `sonarr_search`, `sonarr_delete_episode_files` |
 | Radarr | `radarr_lookup`, `radarr_list_movies`, `radarr_get_movie`, `radarr_add_movie`, `radarr_update_movie`, `radarr_delete_movie`, `radarr_search`, `radarr_delete_movie_file` |
 | Prowlarr | `prowlarr_indexers`, `prowlarr_test_indexers`, `prowlarr_set_indexer_enabled`, `prowlarr_search`, `prowlarr_grab`, `prowlarr_applications`, `prowlarr_sync_apps` |
@@ -169,7 +170,7 @@ In Plex Web, open a movie, then `⋯` > *Get Info* > *View XML*: the URL ends wi
 
 ### Safety
 
-- **Destructive actions**: `*_delete_*`, `arr_queue_remove`, `qbit_delete`, `plex_empty_trash`, and `stack_raw_api` with DELETE.
+- **Destructive actions**: `*_delete_*`, `arr_queue_remove`, `arr_import_files`, `qbit_delete`, `plex_empty_trash`, and `stack_raw_api` with DELETE.
   Without `confirm=true`, they do nothing and return a preview of what would be deleted.
 - **`read_only: true`** on an instance blocks all writes to that instance.
 - **Docker**: never give this server the Docker socket itself. Run HAProxy with
@@ -207,6 +208,22 @@ container as the owner of the files:
       POSTER_FOLDERS: /data/movies
     volumes:
       - /srv/movies:/data/movies   # same as in the plex service
+```
+
+### Checking downloads before the import
+
+`arr_import_check` lists the downloads that Sonarr/Radarr did not import, with the reason. If `MEDIA_FOLDERS` is set, it also reads
+the real content of each file with MediaInfo (resolution, codec, HDR, duration, audio and subtitle languages) and reports what
+contradicts the name: fake 4K, missing French audio, sample, truncated file. `arr_import_files` then asks Sonarr/Radarr to import
+them, by copy or hard link so that seeding goes on. This server itself never writes to these folders, so mount them read-only,
+**at the same paths as in the Sonarr and Radarr containers**:
+
+```yaml
+    environment:
+      MEDIA_FOLDERS: /downloads,/media
+    volumes:
+      - /srv/downloads:/downloads:ro
+      - /srv/media:/media:ro
 ```
 
 ### What has no dedicated tool (reachable via `stack_raw_api`)

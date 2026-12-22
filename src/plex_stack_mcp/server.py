@@ -15,7 +15,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from . import __version__
 from .client import Stack, confirm_or_preview, require_write, tool
 from .config import load_config
-from .services import arr, docker, plex, prowlarr, qbittorrent, scrutiny, seerr, tautulli, wizarr
+from .services import arr, docker, imports, plex, prowlarr, qbittorrent, scrutiny, seerr, tautulli, wizarr
 from .state import state
 
 INSTRUCTIONS = """\
@@ -28,6 +28,8 @@ Tautulli (watch statistics), Scrutiny (disk health) and the stack's Docker conta
 - Plex posters: find the ratingKey with plex_search, then use plex_set_artwork_from_url or
   plex_upload_artwork_file (automatic locking). plex_view_posters and plex_review_posters return the
   images themselves: look at them before choosing.
+- Blocked imports: arr_import_check says what each file really contains and why it was refused; explain it, then
+  arr_import_files. Prefer another release over importing a file with real problems.
 - `stack_raw_api` gives access to any API route not covered by a dedicated tool.
 """
 
@@ -107,7 +109,7 @@ def build_server(stack: Stack | None = None) -> MCPServer:
             return p
         return await c.request(method, path, params=params, json=json_body, data=form)
 
-    for module in (arr, prowlarr, qbittorrent, plex, seerr, wizarr, tautulli, scrutiny, docker):
+    for module in (arr, imports, prowlarr, qbittorrent, plex, seerr, wizarr, tautulli, scrutiny, docker):
         module.register(mcp)
     return mcp
 
