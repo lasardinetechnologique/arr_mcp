@@ -12,9 +12,14 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"   # to reach Plex on the host (port 32400)
     volumes:
+      - mcp_data:/data          # Plex token obtained with the plex_login tool
       - ./artwork:/artwork:ro   # images for plex_upload_artwork_file (path: /artwork/xxx.jpg)
     # To use internal URLs (http://sonarr:8989/...), join the *arr network:
     # networks: [media]
+
+volumes:
+  mcp_data:
+
 # networks:
 #   media:
 #     external: true

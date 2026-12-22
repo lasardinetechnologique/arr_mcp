@@ -46,7 +46,7 @@ instances:
 
   plex:
     url: https://plex.example.com            # or https://<ip>-<hash>.plex.direct:32400
-    token: ${PLEX_TOKEN}                       # see README: "Finding your Plex token"
+    # token: ${PLEX_TOKEN}                     # optional: see README, "Linking Plex"
 
   seerr:
     url: https://seerr.example.com           # Settings > General > API Key

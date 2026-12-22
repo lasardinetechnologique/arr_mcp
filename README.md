@@ -80,7 +80,7 @@ PLEX_STACK_INSTANCES=sonarr,sonarr_anime,radarr,radarr_4k,films:radarr,prowlarr,
   Otherwise write `name:type` (`films:radarr`) or set `<NAME>_TYPE`.
 - **Variables**: each instance reads variables prefixed with its name in upper case, `-` becoming `_`
   (`radarr-4k` → `RADARR_4K_URL`, `RADARR_4K_API_KEY`). The full list is in `.env.example`:
-  `_URL`, `_API_KEY` (*arr, Seerr, Wizarr), `_TOKEN` (Plex), `_USERNAME`/`_PASSWORD` (qBittorrent),
+  `_URL`, `_API_KEY` (*arr, Seerr, Wizarr), `_TOKEN` (Plex, optional: see [Linking Plex](#linking-plex)), `_USERNAME`/`_PASSWORD` (qBittorrent),
   `_TYPE`, `_READ_ONLY`, `_VERIFY_SSL`, `_TIMEOUT`, `_BASIC_AUTH_USER`/`_BASIC_AUTH_PASSWORD` or `_BASIC_AUTH=false`.
 - **Secrets in files**: any variable also accepts a `_FILE` suffix (`SONARR_API_KEY_FILE=/run/secrets/sonarr`).
 - Several instances of the same type are fine: tools then require `instance`, and `stack_instances` lists them.
@@ -121,10 +121,17 @@ to start in HTTP mode (except with `--no-auth`, reserved for a proxy that authen
   in Options > Web UI, or add your domain to the list of allowed domains.
 - **Self-signed certificate**: `verify_ssl: false`, or the path to your CA certificate.
 
-## Finding your Plex token
+## Linking Plex
 
-In Plex Web, open a movie, then `⋯` > *Get Info* > *View XML*. The URL that opens ends with
-`X-Plex-Token=XXXX`. Use the token of an **admin** account on the server.
+Leave the Plex token out of the configuration and ask Claude to "link Plex". The `plex_login` tool returns a
+plex.tv URL: open it, sign in with the account that **owns** the server, then tell Claude it is done.
+
+The token is written to `MCP_DATA_DIR` (`/data` in the image, `./data` elsewhere) with owner-only permissions, and is never
+shown in the conversation. Mount a volume there, otherwise you will have to link Plex again whenever the container is recreated.
+To revoke it, remove `plex-stack-mcp` from your account's authorized devices on plex.tv.
+
+You can still set a token yourself (`PLEX_TOKEN`, or `token:` in YAML): it then takes precedence and `plex_login` is disabled.
+In Plex Web, open a movie, then `⋯` > *Get Info* > *View XML*: the URL ends with `X-Plex-Token=XXXX`.
 
 ## What you can ask Claude
 

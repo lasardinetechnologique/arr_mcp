@@ -9,6 +9,7 @@ import httpx
 from mcp.server.mcpserver.exceptions import ToolError
 
 from .config import Config, InstanceConfig
+from .plex_auth import PlexAuth
 
 API_PREFIX = {
     "sonarr": "/api/v3",
@@ -24,13 +25,17 @@ API_PREFIX = {
 class ServiceClient:
     def __init__(self, cfg: InstanceConfig, transport: httpx.AsyncBaseTransport | None = None):
         self.cfg = cfg
+        self.plex_auth: PlexAuth | None = None
         headers = {"User-Agent": "plex-stack-mcp", **cfg.headers}
         if cfg.type in ("sonarr", "radarr", "prowlarr", "seerr"):
             headers["X-Api-Key"] = cfg.api_key or ""
         elif cfg.type == "wizarr":
             headers["X-API-Key"] = cfg.api_key or ""
         elif cfg.type == "plex":
-            headers["X-Plex-Token"] = cfg.token or ""
+            if cfg.token:
+                headers["X-Plex-Token"] = cfg.token
+            else:
+                self.plex_auth = PlexAuth(cfg.name, transport)
             headers["Accept"] = "application/json"
             headers["X-Plex-Client-Identifier"] = "plex-stack-mcp"
             headers["X-Plex-Product"] = "plex-stack-mcp"
@@ -85,6 +90,11 @@ class ServiceClient:
             params = {k: v for k, v in params.items() if v is not None}
         if self.cfg.type == "qbittorrent":
             await self._qbit_login()
+        if self.plex_auth:
+            if self.plex_auth.token:
+                headers = {"X-Plex-Token": self.plex_auth.token, **(headers or {})}
+            elif path != "/identity" and "X-Plex-Token" not in (headers or {}):
+                raise ToolError(f"[{self.cfg.name}] Plex is not linked yet: call plex_login.")
         for attempt in (1, 2):
             try:
                 r = await self.http.request(
@@ -99,8 +109,9 @@ class ServiceClient:
                 continue
             break
         if r.status_code >= 400:
+            hint = " (token refused: call plex_login to link Plex again)" if self.plex_auth and r.status_code == 401 else ""
             raise ToolError(
-                f"[{self.cfg.name}] HTTP {r.status_code} on {method.upper()} {path}: {r.text[:500]}"
+                f"[{self.cfg.name}] HTTP {r.status_code} on {method.upper()} {path}: {r.text[:500]}{hint}"
             )
         if raw:
             return r

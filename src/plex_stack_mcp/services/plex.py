@@ -55,6 +55,15 @@ async def _lock(c: ServiceClient, rating_key: str, kind: Kind, locked: bool) -> 
 
 def register(mcp: MCPServer) -> None:
     @tool(mcp)
+    async def plex_login(instance: str | None = None) -> dict:
+        """Link Plex without a manual token. First call: returns a URL for the user to open and approve.
+        Call again afterwards to finish. Also use it when Plex refuses the stored token."""
+        c = state.s().get("plex", instance)
+        if c.plex_auth is None:
+            raise ToolError(f"[{c.cfg.name}] a Plex token is set in the configuration: remove it to use plex_login.")
+        return await c.plex_auth.login(c)
+
+    @tool(mcp)
     async def plex_libraries(instance: str | None = None) -> list:
         """List the Plex libraries (section id, type, paths)."""
         c = state.s().get("plex", instance)

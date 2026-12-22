@@ -1,10 +1,10 @@
 FROM python:3.15-slim
 
-ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
+ENV MCP_DATA_DIR=/data PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY src ./src
-RUN pip install . && useradd --system --uid 10001 --no-create-home mcp
+RUN pip install . && useradd --system --uid 10001 --no-create-home mcp && install -d -o mcp -g mcp -m 700 /data
 
 USER mcp
 EXPOSE 8765

@@ -114,7 +114,6 @@ def test_env_instances_any_number_and_names(monkeypatch, tmp_path):
 @pytest.mark.parametrize("env, message", [
     ({"PLEX_STACK_INSTANCES": "tv:sonarr"}, "set TV_URL"),
     ({"PLEX_STACK_INSTANCES": "tv:sonarr", "TV_URL": "http://s"}, "set TV_API_KEY"),
-    ({"PLEX_STACK_INSTANCES": "media:plex", "MEDIA_URL": "http://p"}, "set MEDIA_TOKEN"),
     ({"PLEX_STACK_INSTANCES": "tv:sonarr", "TV_URL": "http://s", "TV_API_KEY": "k", "TV_READ_ONLY": "maybe"},
      "TV_READ_ONLY: expected true or false"),
     ({"PLEX_STACK_INSTANCES": "series4k", "SERIES4K_URL": "http://s"}, "set SERIES4K_TYPE or write 'series4k:<type>'"),

@@ -4,6 +4,7 @@ __pycache__/
 config.yaml
 .env
 artwork/
+/data/
 .pytest_cache/
 *.zip
 # configurations personnelles (seuls l'exemple et la config Docker sont versionnés)

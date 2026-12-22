@@ -40,7 +40,7 @@ class InstanceConfig:
     type: str
     url: str
     api_key: str | None = None      # *arr, Seerr, Wizarr
-    token: str | None = None        # Plex
+    token: str | None = None        # Plex; without it, sign in with the plex_login tool
     username: str | None = None     # qBittorrent
     password: str | None = None     # qBittorrent
     # Reverse proxy options
@@ -89,7 +89,7 @@ def _parse_instance(name: str, raw: dict[str, Any], defaults: dict[str, Any]) ->
     )
     needs = {
         "sonarr": "api_key", "radarr": "api_key", "prowlarr": "api_key",
-        "seerr": "api_key", "wizarr": "api_key", "plex": "token",
+        "seerr": "api_key", "wizarr": "api_key",
     }.get(type_)
     if needs and not getattr(inst, needs):
         raise ValueError(f"Instance '{name}' ({type_}): '{needs}' is required")
@@ -183,8 +183,7 @@ def _config_from_env(spec: str) -> Config:
         except ValueError as e:
             # point at the variable to set rather than the YAML key
             msg = str(e)
-            for key in ("api_key", "token"):
-                msg = msg.replace(f"'{key}' is required", f"set {p}_{key.upper()}")
+            msg = msg.replace("'api_key' is required", f"set {p}_API_KEY")
             msg = msg.replace("set its type", f"set {p}_TYPE or write '{name}:<type>' in {INSTANCES_ENV}")
             raise ValueError(msg) from None
     if not instances:
