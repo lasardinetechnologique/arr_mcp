@@ -25,9 +25,10 @@ Tautulli (watch statistics), Scrutiny (disk health) and the stack's Docker conta
   radarr, radarr_remux). The `instance` parameter is required whenever a type has several instances.
 - Destructive tools (deleting series/movies/files/torrents/users/requests)
   return a preview first; only re-run them with confirm=true after the user explicitly agrees.
-- Plex posters: find the ratingKey with plex_search, then use plex_set_artwork_from_url or
-  plex_upload_artwork_file (automatic locking). plex_view_posters and plex_review_posters return the
-  images themselves: look at them before choosing.
+- Plex posters: to fix, change or replace the image of a movie or show, find the ratingKey with plex_search, then call
+  plex_find_poster. Never pick a poster yourself from plex_view_posters. The other artwork tools are for an image that the user
+  gave or explicitly chose, and for backgrounds, seasons, episodes and collections.
+  Always tell the user whether poster.jpg was saved in the movie folder, and why if it was not.
 - Blocked imports: arr_import_check says what each file really contains and why it was refused; explain it, then
   arr_import_files. Prefer another release over importing a file with real problems.
 - `stack_raw_api` gives access to any API route not covered by a dedicated tool.

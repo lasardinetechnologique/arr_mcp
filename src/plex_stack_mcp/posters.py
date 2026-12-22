@@ -73,6 +73,7 @@ class Movie:
     tmdb_id: str
     titles: list[str] = field(default_factory=list)
     candidates: list[dict] = field(default_factory=list)
+    warning: str = ""
 
 
 @dataclass

@@ -77,11 +77,11 @@ async def _gallery(c: ServiceClient, entries: list[tuple[str, str | None]]) -> l
     return [x for (caption, _), image in zip(entries, images) for x in (caption, image)]
 
 
-async def _save_to_folder(c: ServiceClient, rating_key: str, image: bytes | None = None) -> str | None:
+async def _save_to_folder(c: ServiceClient, rating_key: str, image: bytes | None = None) -> str:
     """Copy the poster of a movie next to its video files (poster.jpg). Without `image`, the one selected in Plex.
     Never raises: Plex already has the poster at this point."""
     if not os.environ.get("POSTER_FOLDERS"):
-        return None
+        return "NOT saved in the movie folder: POSTER_FOLDERS is not set on the MCP server"
     try:
         m = await _meta(c, rating_key)
         if m.get("type") != "movie":
@@ -107,20 +107,59 @@ async def _save_to_folder(c: ServiceClient, rating_key: str, image: bytes | None
         return f"NOT saved in the folder: {e}"
 
 
-async def _tmdb_movie(m: dict) -> posters.Movie:
+async def _poster_movie(c: ServiceClient, m: dict) -> posters.Movie:
+    """Accepted titles and candidate posters: TMDB first (sorted by language), then the ones Plex knows (all its sources)."""
     kind = {"movie": "movie", "show": "tv"}.get(m.get("type", ""))
+    if not kind:
+        raise ToolError("Only movies and shows are supported.")
     tmdb_id = next((g["id"].removeprefix("tmdb://") for g in m.get("Guid") or []
                     if str(g.get("id")).startswith("tmdb://")), None)
-    if not kind or not tmdb_id:
-        raise ToolError("Only movies and shows matched with TMDB are supported.")
-    return await posters.find(kind, tmdb_id)
+    movie = posters.Movie(kind, tmdb_id or "")
+    if tmdb_id:
+        try:
+            movie = await posters.find(kind, tmdb_id)
+        except ToolError as e:
+            movie.warning = f"TMDB not used: {e}"
+    movie.titles = list(dict.fromkeys([*movie.titles, *(t for t in (m.get("title"), m.get("originalTitle")) if t)]))
+    known = {p["url"].rsplit("/", 1)[-1] for p in movie.candidates}
+    listed = _mc(await c.get(f"/library/metadata/{m['ratingKey']}/posters")).get("Metadata") or []
+    movie.candidates += [{"url": p["ratingKey"], "thumb": p["thumb"], "language": None} for p in listed
+                         if p.get("ratingKey") and p.get("thumb") and not p.get("selected")
+                         and p["ratingKey"].rsplit("/", 1)[-1] not in known]
+    return movie
+
+
+def _artwork_preview(m: dict, kind: Kind, source: str, text_check: Any) -> dict:
+    details = {"item": f"{m.get('title')} ({m.get('year')})", "kind": kind, "new_image": source}
+    if text_check:
+        details["text_on_poster"] = text_check
+    return confirm_or_preview(False, "set_artwork", details) or {}
+
+
+async def _large(c: ServiceClient, thumb: str) -> tuple[bytes, str]:
+    r = await c.get("/photo/:/transcode", raw=True, headers={"Accept": "image/*"},
+                    params={"url": thumb, "width": 780, "height": 1170, "minSize": 1, "upscale": 0})
+    ctype = r.headers.get("content-type", "").split(";")[0]
+    if not ctype.startswith("image/"):
+        raise ToolError(f"Not an image: {ctype}")
+    return r.content, ctype
+
+
+async def _text_check(c: ServiceClient, m: dict, image: tuple[bytes, str] | None) -> Any:
+    """What the vision model reads on a poster chosen by hand, shown before the confirmation."""
+    if m.get("type") not in ("movie", "show") or not os.environ.get("OPENROUTER_API_KEY"):
+        return None
+    if image is None:
+        return "not checked: look at the image before confirming"
+    try:
+        return (await posters.judge(*image, (await _poster_movie(c, m)).titles)).summary()
+    except ToolError as e:
+        return f"not checked: {e}"
 
 
 async def _judge_current(c: ServiceClient, m: dict, movie: posters.Movie) -> tuple[posters.Verdict, Image]:
-    r = await c.get("/photo/:/transcode", raw=True, headers={"Accept": "image/*"},
-                    params={"url": m["thumb"], "width": 780, "height": 1170, "minSize": 1, "upscale": 0})
-    ctype = r.headers.get("content-type", "").split(";")[0]
-    return await posters.judge(r.content, ctype, movie.titles), Image(data=r.content, format=ctype.removeprefix("image/"))
+    data, ctype = await _large(c, m["thumb"])
+    return await posters.judge(data, ctype, movie.titles), Image(data=data, format=ctype.removeprefix("image/"))
 
 
 def register(mcp: MCPServer) -> None:
@@ -224,8 +263,9 @@ def register(mcp: MCPServer) -> None:
     @mcp.tool(structured_output=False)
     async def plex_view_posters(rating_key: str, offset: int = 0, limit: int = 8,
                                 instance: str | None = None) -> list[Any]:
-        """SEE the posters available for an item (images), to choose one on its looks: language, extra text…
-        Then apply it with plex_select_artwork and the `key` of the caption. Page with offset (limit: 12 at most)."""
+        """SEE the posters available for an item (small images), only when the user asks to see them. To fix or replace a
+        poster, use plex_find_poster instead: extra text cannot be read reliably at this size. If the user picks one, apply it
+        with plex_select_artwork and the `key` of the caption. Page with offset (limit: 12 at most)."""
         c = state.s().get("plex", instance)
         items = _mc(await c.get(f"/library/metadata/{rating_key}/posters")).get("Metadata") or []
         page = items[offset:offset + max(1, min(limit, 12))]
@@ -238,7 +278,7 @@ def register(mcp: MCPServer) -> None:
     async def plex_review_posters(section_id: str, limit: int = 8, skip: int = 0,
                                   instance: str | None = None) -> list[Any]:
         """SEE the current poster of the library's items whose poster is not locked yet (locked = already reviewed).
-        For each one: if it is fine, lock it with plex_lock_artwork; otherwise look for another with plex_view_posters.
+        For each one: if it is fine, lock it with plex_lock_artwork; otherwise call plex_find_poster.
         Reviewed items leave the list, so call again with the same `skip`, which only counts the items left undecided."""
         c = state.s().get("plex", instance)
         rows = _mc(await c.get(f"/library/sections/{section_id}/all",
@@ -266,18 +306,19 @@ def register(mcp: MCPServer) -> None:
         m = await _meta(c, rating_key)
         if not m.get("thumb"):
             raise ToolError("This item has no poster.")
-        verdict, image = await _judge_current(c, m, await _tmdb_movie(m))
+        verdict, image = await _judge_current(c, m, await _poster_movie(c, m))
         result = "OK" if verdict.sure else "probably OK, to confirm" if verdict.ok else "NOT OK"
         locked = "thumb" in _item(m).get("lockedFields", [])
         return [f"{m.get('title')} ({m.get('year')}): {result}, locked={locked}. {verdict.summary()}", image]
 
     @mcp.tool(structured_output=False)
     async def plex_find_poster(rating_key: str, keep_if_ok: bool = False, apply: bool = True,
-                               exclude_urls: list[str] | None = None, max_checked: int = 10,
+                               exclude_urls: list[str] | None = None, max_checked: int = 32,
                                instance: str | None = None) -> list[Any]:
-        """Replace the poster of a movie or show with one showing only its title. Searches TMDB, and a vision model reads
-        the text of each candidate. A sure match is applied and locked right away; otherwise the best candidates are
-        returned as images: ask the user, then use plex_set_artwork_from_url.
+        """THE tool to fix, change or replace the poster of a movie or show ("fix the image of X"). Searches TMDB and Plex's
+        own sources for one showing only the title; a vision model reads the text of each candidate at full size. A sure match
+        is applied and locked right away: nothing else to do. Otherwise nothing is changed and the closest ones are returned:
+        show them and let the USER choose, never choose yourself, then apply with plex_select_artwork (artwork_key = its url).
         If POSTER_FOLDERS is set, the poster is also written as poster.jpg in the folder of the movie.
         keep_if_ok=true first checks the current poster, and just locks it if it is fine (useful to go through a library).
         If the user dislikes a result, call again with its URL in exclude_urls. apply=false only proposes."""
@@ -286,7 +327,7 @@ def register(mcp: MCPServer) -> None:
             require_write(c)
         m = await _meta(c, rating_key)
         name = f"{m.get('title')} ({m.get('year')})"
-        movie = await _tmdb_movie(m)
+        movie = await _poster_movie(c, m)
         if keep_if_ok and m.get("thumb"):
             verdict, _ = await _judge_current(c, m, movie)
             if verdict.sure:
@@ -296,14 +337,14 @@ def register(mcp: MCPServer) -> None:
                     saved = await _save_to_folder(c, rating_key)
                 return [f"{name}: the current poster is fine{', now locked' if apply else ''}. {verdict.summary()}"
                         + (f" File: {saved}." if saved else "")]
-        todo = [p for p in movie.candidates if p["url"] not in (exclude_urls or [])][:max(1, min(max_checked, 20))]
+        todo = [p for p in movie.candidates if p["url"] not in (exclude_urls or [])][:max(1, min(max_checked, 60))]
         checked: list[tuple[dict, posters.Verdict, Image]] = []
         failures: list[str] = []
-        for i in range(0, len(todo), 4):  # by small batches, best candidates first: stop at the first sure one
+        for i in range(0, len(todo), 8):  # by small batches, best candidates first: stop at the first sure one
             async def check(p: dict) -> tuple[dict, posters.Verdict, Image]:
-                data, ctype = await posters.download(p["preview"])
+                data, ctype = await (_large(c, p["thumb"]) if "thumb" in p else posters.download(p["preview"]))
                 return p, await posters.judge(data, ctype, movie.titles), Image(data=data, format=ctype.removeprefix("image/"))
-            for res in await asyncio.gather(*(check(p) for p in todo[i:i + 4]), return_exceptions=True):
+            for res in await asyncio.gather(*(check(p) for p in todo[i:i + 8]), return_exceptions=True):
                 if isinstance(res, ToolError):
                     failures.append(str(res))
                 elif isinstance(res, BaseException):
@@ -315,10 +356,14 @@ def register(mcp: MCPServer) -> None:
                 head = f"{name}: url={p['url']} language={p['language']} {verdict.summary()}"
                 if not apply:
                     return [f"Proposal for {head}", image]
-                await c.post(f"/library/metadata/{rating_key}/posters", params={"url": p["url"]})
+                if "thumb" in p:
+                    await c.put(f"/library/metadata/{rating_key}/poster", params={"url": p["url"]})
+                else:
+                    await c.post(f"/library/metadata/{rating_key}/posters", params={"url": p["url"]})
                 await _lock(c, rating_key, "poster", True)
-                saved = None
-                if os.environ.get("POSTER_FOLDERS"):
+                if "thumb" in p or not os.environ.get("POSTER_FOLDERS"):
+                    saved = await _save_to_folder(c, rating_key)
+                else:
                     try:
                         full, _ = await posters.download(p["url"])
                     except ToolError as e:
@@ -330,20 +375,26 @@ def register(mcp: MCPServer) -> None:
             raise ToolError(f"No poster could be checked: {failures[0]}")
         # nothing sure: show the closest ones, title only first, then the least extra text
         checked.sort(key=lambda x: (not x[1].ok, len(x[1].other), -x[1].confidence))
-        out: list[Any] = [f"{name}: no sure match among {len(checked)} posters checked ({len(movie.candidates)} on TMDB), "
-                          "nothing changed. " + ("Closest ones:" if checked else "")]
+        out: list[Any] = [f"{name}: no sure match among {len(checked)} posters checked "
+                          f"({len(movie.candidates)} found), nothing changed. " + (f"{movie.warning}. " if movie.warning else "") +
+                         ("Closest ones, the user must choose:" if checked else "")]
         for p, verdict, image in checked[:3]:
             out += [f"url={p['url']} language={p['language']} {verdict.summary()}", image]
         return out
 
     @tool(mcp)
     async def plex_set_artwork_from_url(rating_key: str, url: str, kind: Kind = "poster", lock: bool = True,
-                                        instance: str | None = None) -> dict:
+                                        instance: str | None = None, confirm: bool = False) -> dict:
         """Set a custom poster/background from an image URL (Plex downloads it itself).
         lock=true prevents Plex from replacing it on refresh. Works for movies, shows,
-        seasons, episodes (thumbnail) and collections."""
+        seasons, episodes (thumbnail) and collections. For an image given or chosen by the user only (confirm=true required):
+        to look for a better poster, use plex_find_poster."""
         c = state.s().get("plex", instance)
         require_write(c)
+        if not confirm:
+            m = await _meta(c, rating_key)
+            image = await posters.download(url) if url.startswith(posters.TMDB_IMAGES + "/") else None
+            return _artwork_preview(m, kind, url, await _text_check(c, m, image) if kind == "poster" else None)
         path = "posters" if kind == "poster" else "arts"
         await c.post(f"/library/metadata/{rating_key}/{path}", params={"url": url})
         if lock:
@@ -353,9 +404,9 @@ def register(mcp: MCPServer) -> None:
 
     @tool(mcp)
     async def plex_upload_artwork_file(rating_key: str, file_path: str, kind: Kind = "poster", lock: bool = True,
-                                       instance: str | None = None) -> dict:
+                                       instance: str | None = None, confirm: bool = False) -> dict:
         """Upload a local image (path on the machine running this MCP, e.g. C:\\Images\\poster.jpg)
-        as a custom poster/background, then lock it."""
+        as a custom poster/background, then lock it. confirm=true required."""
         c = state.s().get("plex", instance)
         require_write(c)
         p = Path(file_path).expanduser()
@@ -364,6 +415,9 @@ def register(mcp: MCPServer) -> None:
         ctype = mimetypes.guess_type(p.name)[0] or "image/jpeg"
         if not ctype.startswith("image/"):
             raise ToolError(f"Not an image: {p} ({ctype})")
+        if not confirm:
+            m = await _meta(c, rating_key)
+            return _artwork_preview(m, kind, str(p), await _text_check(c, m, (p.read_bytes(), ctype)) if kind == "poster" else None)
         path = "posters" if kind == "poster" else "arts"
         await c.post(f"/library/metadata/{rating_key}/{path}", content=p.read_bytes(),
                      headers={"Content-Type": ctype})
@@ -375,17 +429,42 @@ def register(mcp: MCPServer) -> None:
 
     @tool(mcp)
     async def plex_select_artwork(rating_key: str, artwork_key: str, kind: Kind = "poster", lock: bool = True,
-                                  instance: str | None = None) -> dict:
-        """Select an already available poster/background (artwork_key = the `key` returned by plex_list_artwork)."""
+                                  instance: str | None = None, confirm: bool = False) -> dict:
+        """Apply the poster/background that the USER chose among the available ones (artwork_key = `key` of plex_view_posters or
+        plex_list_artwork, or `url` of plex_find_poster). Never choose yourself: plex_find_poster does it. confirm=true required."""
         c = state.s().get("plex", instance)
         require_write(c)
         path = "poster" if kind == "poster" else "art"
-        await c.put(f"/library/metadata/{rating_key}/{path}", params={"url": artwork_key})
+        listed = _mc(await c.get(f"/library/metadata/{rating_key}/{path}s")).get("Metadata") or []
+        known = next((a for a in listed if a.get("ratingKey") == artwork_key), None)
+        from_tmdb = known is None and kind == "poster" and artwork_key.startswith(posters.TMDB_IMAGES + "/")
+        if known is None and not from_tmdb:
+            raise ToolError("Unknown artwork_key: copy it exactly from plex_view_posters, plex_list_artwork or plex_find_poster.")
+        if not confirm:
+            m = await _meta(c, rating_key)
+            check = None
+            if kind == "poster":
+                image = await posters.download(artwork_key) if from_tmdb else (
+                    await _large(c, known["thumb"]) if known.get("thumb") else None)
+                check = await _text_check(c, m, image)
+            return _artwork_preview(m, kind, artwork_key, check)
+        if from_tmdb:
+            await c.post(f"/library/metadata/{rating_key}/posters", params={"url": artwork_key})
+        else:
+            await c.put(f"/library/metadata/{rating_key}/{path}", params={"url": artwork_key})
         if lock:
             await _lock(c, rating_key, kind, True)
         saved = await _save_to_folder(c, rating_key) if kind == "poster" else None
         return {"ok": True, "rating_key": rating_key, "selected": artwork_key, "locked": lock} | (
             {"file": saved} if saved else {})
+
+    @tool(mcp)
+    async def plex_save_poster(rating_key: str, instance: str | None = None) -> dict:
+        """Write the current Plex poster of a movie as poster.jpg in its folder, next to the video, replacing the existing one.
+        The tools that change a poster already do it: only useful if they reported "NOT saved"."""
+        c = state.s().get("plex", instance)
+        require_write(c)
+        return {"rating_key": rating_key, "file": await _save_to_folder(c, rating_key)}
 
     @tool(mcp)
     async def plex_lock_artwork(rating_key: str, locked: bool, kind: Kind = "poster",

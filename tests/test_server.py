@@ -171,7 +171,7 @@ async def test_plex_upload_poster_and_lock(env, tmp_path):
     router.on("GET", f"{base}/library/metadata/123", {"MediaContainer": {"Metadata": [
         {"ratingKey": "123", "type": "show", "librarySectionID": 2}]}})
     router.on("PUT", f"{base}/library/sections/2/all", httpx.Response(200))
-    res = await call(mcp, "plex_upload_artwork_file", rating_key="123", file_path=str(img))
+    res = await call(mcp, "plex_upload_artwork_file", rating_key="123", file_path=str(img), confirm=True)
     assert res["locked"] is True
     [up] = router.find("POST", "/library/metadata/123/posters")
     assert up.content == b"\x89PNG fake" and up.headers["Content-Type"] == "image/png"
@@ -184,7 +184,7 @@ async def test_plex_artwork_from_url(env):
     mcp, router = env
     base = "https://plex.example.test"
     router.on("POST", f"{base}/library/metadata/55/arts", httpx.Response(200))
-    await call(mcp, "plex_set_artwork_from_url", rating_key="55", url="https://img.test/a.jpg",
+    await call(mcp, "plex_set_artwork_from_url", rating_key="55", url="https://img.test/a.jpg", confirm=True,
                kind="art", lock=False)
     [r] = router.find("POST", "/library/metadata/55/arts")
     assert r.url.params["url"] == "https://img.test/a.jpg"
