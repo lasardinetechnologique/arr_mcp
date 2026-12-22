@@ -19,6 +19,9 @@ API_PREFIX = {
     "wizarr": "/api",
     "qbittorrent": "/api/v2",
     "plex": "",
+    "tautulli": "/api",
+    "scrutiny": "/api",
+    "docker": "",
 }
 
 
@@ -88,6 +91,8 @@ class ServiceClient:
             path = "/" + path
         if isinstance(params, dict):
             params = {k: v for k, v in params.items() if v is not None}
+        if self.cfg.type == "tautulli":
+            params = {**dict(params or {}), "apikey": self.cfg.api_key}  # no header accepted
         if self.cfg.type == "qbittorrent":
             await self._qbit_login()
         if self.plex_auth:

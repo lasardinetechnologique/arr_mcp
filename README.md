@@ -4,7 +4,9 @@ A custom MCP server to drive your whole Plex stack from Claude:
 **Sonarr** (×2: standard + anime), **Radarr** (×2: standard + remux), **Prowlarr**, **qBittorrent**,
 **Plex** (including custom posters and backgrounds), **Seerr** and **Wizarr**, all through a reverse proxy.
 
-85 tools, read and write. Destructive actions require explicit confirmation.
+Also covers **Tautulli** (watch statistics), **Scrutiny** (disk health) and the stack's **Docker containers** (status, logs, restart).
+
+97 tools, read and write. Destructive actions require explicit confirmation.
 
 ## Installation (Windows)
 
@@ -158,15 +160,21 @@ In Plex Web, open a movie, then `⋯` > *Get Info* > *View XML*: the URL ends wi
 | Radarr | `radarr_lookup`, `radarr_list_movies`, `radarr_get_movie`, `radarr_add_movie`, `radarr_update_movie`, `radarr_delete_movie`, `radarr_search`, `radarr_delete_movie_file` |
 | Prowlarr | `prowlarr_indexers`, `prowlarr_test_indexers`, `prowlarr_set_indexer_enabled`, `prowlarr_search`, `prowlarr_grab`, `prowlarr_applications`, `prowlarr_sync_apps` |
 | qBittorrent | `qbit_list`, `qbit_torrent_details`, `qbit_add`, `qbit_action`, `qbit_delete`, `qbit_categories`, `qbit_set_category`, `qbit_tags`, `qbit_transfer`, `qbit_set_limits` |
-| Plex | `plex_libraries`, `plex_scan_library`, `plex_search`, `plex_list_library`, `plex_get_item`, `plex_list_artwork`, `plex_set_artwork_from_url`, `plex_upload_artwork_file`, `plex_select_artwork`, `plex_lock_artwork`, `plex_refresh_item`, `plex_mark_watched`, `plex_sessions`, `plex_recently_added`, `plex_empty_trash`, `plex_delete_item` |
+| Plex | `plex_login`, `plex_libraries`, `plex_scan_library`, `plex_search`, `plex_list_library`, `plex_get_item`, `plex_list_artwork`, `plex_view_posters`, `plex_review_posters`, `plex_set_artwork_from_url`, `plex_upload_artwork_file`, `plex_select_artwork`, `plex_lock_artwork`, `plex_refresh_item`, `plex_mark_watched`, `plex_sessions`, `plex_recently_added`, `plex_empty_trash`, `plex_delete_item` |
 | Seerr | `seerr_search`, `seerr_requests`, `seerr_request_action`, `seerr_create_request`, `seerr_delete_request`, `seerr_media`, `seerr_delete_media`, `seerr_users`, `seerr_issues`, `seerr_issue_update` |
 | Wizarr | `wizarr_users`, `wizarr_set_user_enabled`, `wizarr_extend_user`, `wizarr_set_user_expiry`, `wizarr_reset_password`, `wizarr_delete_user`, `wizarr_invitations`, `wizarr_create_invitation`, `wizarr_delete_invitation`, `wizarr_libraries_and_servers`, `wizarr_activity`, `wizarr_status` |
+| Tautulli | `tautulli_stats`, `tautulli_history`, `tautulli_users`, `tautulli_library_usage` |
+| Scrutiny | `scrutiny_disks`, `scrutiny_disk_details` |
+| Docker | `docker_containers`, `docker_logs`, `docker_restart` |
 
 ### Safety
 
 - **Destructive actions**: `*_delete_*`, `arr_queue_remove`, `qbit_delete`, `plex_empty_trash`, and `stack_raw_api` with DELETE.
   Without `confirm=true`, they do nothing and return a preview of what would be deleted.
 - **`read_only: true`** on an instance blocks all writes to that instance.
+- **Docker**: never give this server the Docker socket itself. Run HAProxy with
+  [`docker-proxy.cfg`](docker-proxy.cfg) on an internal network (it only allows listing, logs and restart), point `DOCKER_URL` at it, and set `DOCKER_PROJECT` to
+  your Compose project name: the tools only see that project. Logs may contain sensitive data, and they are sent to Claude.
 - Your keys stay on your machine. The server only contacts the URLs in `config.yaml`.
 
 ### Plex posters: how it works
@@ -189,6 +197,7 @@ The tools cover everyday use. Administration goes through `stack_raw_api` (any A
 ### Check against your version
 
 - **Wizarr**: routes verified against the Wizarr v2026.12.1 Swagger spec; reads tested live.
+- **Tautulli**, **Scrutiny**: written from their source code, not tested live yet.
 - **Seerr**: reads tested live on Seerr 3.5.2.
 
 ## Development

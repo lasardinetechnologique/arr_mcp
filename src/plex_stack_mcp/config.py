@@ -10,7 +10,8 @@ from typing import Any
 
 import yaml
 
-SERVICE_TYPES = {"sonarr", "radarr", "prowlarr", "qbittorrent", "plex", "seerr", "wizarr"}
+SERVICE_TYPES = {"sonarr", "radarr", "prowlarr", "qbittorrent", "plex", "seerr", "wizarr",
+                 "tautulli", "scrutiny", "docker"}
 
 _ENV_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 
@@ -43,6 +44,7 @@ class InstanceConfig:
     token: str | None = None        # Plex; without it, sign in with the plex_login tool
     username: str | None = None     # qBittorrent
     password: str | None = None     # qBittorrent
+    project: str | None = None      # Docker: the only Compose project the tools can see
     # Reverse proxy options
     headers: dict[str, str] = field(default_factory=dict)
     basic_auth: tuple[str, str] | None = None
@@ -81,6 +83,7 @@ def _parse_instance(name: str, raw: dict[str, Any], defaults: dict[str, Any]) ->
         token=merged.get("token"),
         username=merged.get("username"),
         password=merged.get("password"),
+        project=merged.get("project"),
         headers={str(k): str(v) for k, v in merged_headers.items()},
         basic_auth=basic_auth,
         verify_ssl=merged.get("verify_ssl", True),
@@ -90,6 +93,7 @@ def _parse_instance(name: str, raw: dict[str, Any], defaults: dict[str, Any]) ->
     needs = {
         "sonarr": "api_key", "radarr": "api_key", "prowlarr": "api_key",
         "seerr": "api_key", "wizarr": "api_key",
+        "tautulli": "api_key", "docker": "project",
     }.get(type_)
     if needs and not getattr(inst, needs):
         raise ValueError(f"Instance '{name}' ({type_}): '{needs}' is required")
@@ -163,6 +167,7 @@ def _config_from_env(spec: str) -> Config:
             "token": _env(f"{p}_TOKEN"),
             "username": _env(f"{p}_USERNAME"),
             "password": _env(f"{p}_PASSWORD"),
+            "project": _env(f"{p}_PROJECT"),
         }
         if not raw["url"]:
             raise ValueError(f"Instance '{name}': set {p}_URL")
@@ -183,7 +188,8 @@ def _config_from_env(spec: str) -> Config:
         except ValueError as e:
             # point at the variable to set rather than the YAML key
             msg = str(e)
-            msg = msg.replace("'api_key' is required", f"set {p}_API_KEY")
+            for key in ("api_key", "project"):
+                msg = msg.replace(f"'{key}' is required", f"set {p}_{key.upper()}")
             msg = msg.replace("set its type", f"set {p}_TYPE or write '{name}:<type>' in {INSTANCES_ENV}")
             raise ValueError(msg) from None
     if not instances:

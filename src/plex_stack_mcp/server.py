@@ -15,11 +15,12 @@ from mcp.server.mcpserver.exceptions import ToolError
 from . import __version__
 from .client import Stack, confirm_or_preview, require_write, tool
 from .config import load_config
-from .services import arr, plex, prowlarr, qbittorrent, seerr, wizarr
+from .services import arr, docker, plex, prowlarr, qbittorrent, scrutiny, seerr, tautulli, wizarr
 from .state import state
 
 INSTRUCTIONS = """\
-Control of the Plex stack: Sonarr, Radarr, Prowlarr, qBittorrent, Plex, Seerr, Wizarr.
+Control of the Plex stack: Sonarr, Radarr, Prowlarr, qBittorrent, Plex, Seerr, Wizarr,
+Tautulli (watch statistics), Scrutiny (disk health) and the stack's Docker containers.
 - Start with `stack_instances` to learn the instance names (e.g. sonarr, sonarr_anime,
   radarr, radarr_remux). The `instance` parameter is required whenever a type has several instances.
 - Destructive tools (deleting series/movies/files/torrents/users/requests)
@@ -58,14 +59,18 @@ def build_server(stack: Stack | None = None) -> MCPServer:
     async def stack_health() -> list:
         """Check that each service responds through the reverse proxy (and return its version)."""
         probes = {"sonarr": "/system/status", "radarr": "/system/status", "prowlarr": "/system/status",
-                  "qbittorrent": "/app/version", "plex": "/identity", "seerr": "/status", "wizarr": "/version"}
+                  "qbittorrent": "/app/version", "plex": "/identity", "seerr": "/status", "wizarr": "/version",
+                  "scrutiny": "/health", "docker": "/version"}
 
         async def probe(c):
             try:
-                res = await c.get(probes[c.cfg.type])
+                if c.cfg.type == "tautulli":
+                    res = {"version": (await tautulli.command(c, "get_tautulli_info")).get("tautulli_version")}
+                else:
+                    res = await c.get(probes[c.cfg.type])
                 if isinstance(res, dict):
                     res = res.get("MediaContainer", res)
-                    version = res.get("version") or res.get("text")
+                    version = res.get("version") or res.get("Version") or res.get("text")
                 else:
                     version = None
                 return {"instance": c.cfg.name, "ok": True, "version": version}
@@ -85,12 +90,16 @@ def build_server(stack: Stack | None = None) -> MCPServer:
         confirm: bool = False,
     ) -> Any:
         """Raw call to an instance's API. `path` is relative to the service's API prefix
-        (/api/v3 Sonarr/Radarr, /api/v1 Prowlarr/Seerr, /api Wizarr, /api/v2 qBittorrent, Plex root).
+        (/api/v3 Sonarr/Radarr, /api/v1 Prowlarr/Seerr, /api Wizarr, /api/v2 qBittorrent, /api Tautulli/Scrutiny, Plex root).
         E.g.: instance=sonarr_anime, GET /system/status. POST/PUT require write access; DELETE requires confirm=true."""
         stack = state.s()
         if instance not in stack.clients:
             raise ToolError(f"Unknown instance '{instance}'. Available: {sorted(stack.clients)}")
         c = stack.clients[instance]
+        if c.cfg.type == "docker":
+            raise ToolError("Not available for Docker, whose raw answers contain secrets: use the docker_* tools.")
+        if c.cfg.type == "tautulli" and not str((params or {}).get("cmd", "")).startswith("get_"):
+            raise ToolError("Tautulli: only the get_* commands are allowed (path /v2, params {cmd: get_...}).")
         if method != "GET":
             require_write(c)
         if method == "DELETE" and (p := confirm_or_preview(confirm, "raw_delete", {"instance": instance, "path": path,
@@ -98,7 +107,7 @@ def build_server(stack: Stack | None = None) -> MCPServer:
             return p
         return await c.request(method, path, params=params, json=json_body, data=form)
 
-    for module in (arr, prowlarr, qbittorrent, plex, seerr, wizarr):
+    for module in (arr, prowlarr, qbittorrent, plex, seerr, wizarr, tautulli, scrutiny, docker):
         module.register(mcp)
     return mcp
 
