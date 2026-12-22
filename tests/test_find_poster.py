@@ -106,3 +106,13 @@ async def test_missing_key(env, monkeypatch):
     monkeypatch.delenv("TMDB_API_KEY")
     with pytest.raises(ToolError, match="TMDB_API_KEY"):
         await mcp.call_tool("plex_find_poster", {"rating_key": "1"})
+
+
+async def test_check_only_reads(env):
+    mcp, plex, reads = env
+    reads["current"] = read(other=["Brad Pitt"])
+    out = (await mcp.call_tool("plex_check_poster", {"rating_key": "1"})).content
+    assert "NOT OK" in out[0].text and "Brad Pitt" in out[0].text and out[1].type == "image"
+    reads["current"] = read()
+    assert ": OK" in (await mcp.call_tool("plex_check_poster", {"rating_key": "1"})).content[0].text
+    assert not writes(plex)

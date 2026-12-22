@@ -76,6 +76,22 @@ async def _gallery(c: ServiceClient, entries: list[tuple[str, str | None]]) -> l
     return [x for (caption, _), image in zip(entries, images) for x in (caption, image)]
 
 
+async def _tmdb_movie(m: dict) -> posters.Movie:
+    kind = {"movie": "movie", "show": "tv"}.get(m.get("type", ""))
+    tmdb_id = next((g["id"].removeprefix("tmdb://") for g in m.get("Guid") or []
+                    if str(g.get("id")).startswith("tmdb://")), None)
+    if not kind or not tmdb_id:
+        raise ToolError("Only movies and shows matched with TMDB are supported.")
+    return await posters.find(kind, tmdb_id)
+
+
+async def _judge_current(c: ServiceClient, m: dict, movie: posters.Movie) -> tuple[posters.Verdict, Image]:
+    r = await c.get("/photo/:/transcode", raw=True, headers={"Accept": "image/*"},
+                    params={"url": m["thumb"], "width": 780, "height": 1170, "minSize": 1, "upscale": 0})
+    ctype = r.headers.get("content-type", "").split(";")[0]
+    return await posters.judge(r.content, ctype, movie.titles), Image(data=r.content, format=ctype.removeprefix("image/"))
+
+
 def register(mcp: MCPServer) -> None:
     @tool(mcp)
     async def plex_login(instance: str | None = None) -> dict:
@@ -212,6 +228,19 @@ def register(mcp: MCPServer) -> None:
              + (f" original title: {m['originalTitle']}" if m.get("originalTitle") else ""), m.get("thumb")) for m in page])]
 
     @mcp.tool(structured_output=False)
+    async def plex_check_poster(rating_key: str, instance: str | None = None) -> list[Any]:
+        """Only check the current poster of a movie or show: a vision model reads its text and says whether it shows
+        nothing but the title. Changes nothing. To replace a bad one, use plex_find_poster."""
+        c = state.s().get("plex", instance)
+        m = await _meta(c, rating_key)
+        if not m.get("thumb"):
+            raise ToolError("This item has no poster.")
+        verdict, image = await _judge_current(c, m, await _tmdb_movie(m))
+        result = "OK" if verdict.sure else "probably OK, to confirm" if verdict.ok else "NOT OK"
+        locked = "thumb" in _item(m).get("lockedFields", [])
+        return [f"{m.get('title')} ({m.get('year')}): {result}, locked={locked}. {verdict.summary()}", image]
+
+    @mcp.tool(structured_output=False)
     async def plex_find_poster(rating_key: str, keep_if_ok: bool = False, apply: bool = True,
                                exclude_urls: list[str] | None = None, max_checked: int = 10,
                                instance: str | None = None) -> list[Any]:
@@ -224,18 +253,10 @@ def register(mcp: MCPServer) -> None:
         if apply:
             require_write(c)
         m = await _meta(c, rating_key)
-        kind = {"movie": "movie", "show": "tv"}.get(m.get("type", ""))
-        tmdb_id = next((g["id"].removeprefix("tmdb://") for g in m.get("Guid") or []
-                        if str(g.get("id")).startswith("tmdb://")), None)
-        if not kind or not tmdb_id:
-            raise ToolError("Only movies and shows matched with TMDB are supported.")
         name = f"{m.get('title')} ({m.get('year')})"
-        movie = await posters.find(kind, tmdb_id)
+        movie = await _tmdb_movie(m)
         if keep_if_ok and m.get("thumb"):
-            r = await c.get("/photo/:/transcode", raw=True, headers={"Accept": "image/*"},
-                            params={"url": m["thumb"], "width": 780, "height": 1170, "minSize": 1, "upscale": 0})
-            ctype = r.headers.get("content-type", "").split(";")[0]
-            verdict = await posters.judge(r.content, ctype, movie.titles)
+            verdict, _ = await _judge_current(c, m, movie)
             if verdict.sure:
                 if apply:
                     await _lock(c, rating_key, "poster", True)
