@@ -162,9 +162,16 @@ def _run(tables: dict[str, list[dict]], sql: str | None, limit: int) -> dict:
             db.executemany(f'INSERT INTO "{name}" VALUES ({", ".join("?" * len(columns[name]))})',
                            ([row.get(c) for c in columns[name]] for row in rows))
         if not sql:
-            return {"tables": {name: {"rows": len(rows), "columns": columns[name],
-                                      "example": {k: str(v)[:80] for k, v in (rows[0] if rows else {}).items()
-                                                  if v not in (None, "", "[]")}}
+            def example(rows: list[dict]) -> dict[str, str]:
+                """The first real value of each column: the first row alone often has empty ones."""
+                found: dict[str, str] = {}
+                for row in rows[:5000]:
+                    for k, v in row.items():
+                        if k not in found and v not in (None, "", "[]"):
+                            found[k] = str(v)[:80]
+                return found
+
+            return {"tables": {name: {"rows": len(rows), "columns": columns[name], "example": example(rows)}
                                for name, rows in tables.items()}}
         db.commit()
         db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, MAX_VALUE)
@@ -200,6 +207,9 @@ def register(mcp: MCPServer) -> None:
         Without `sql`: returns the columns and an example of each table; do that first when unsure of the names.
         Nested objects become columns joined by _ (movieFile_mediaInfo_audioLanguages); lists are JSON text (json_each);
         booleans are 0/1. Columns of a file table: folder, name, path, extension, size, modified, links.
+        Audio and subtitle languages are three-letter codes with variants: French is fre OR fra, German ger/deu, Dutch dut/nld,
+        Chinese chi/zho... Test all variants, and coalesce(column, '') since NULL never matches. When filtering on the values
+        of a column, look at its distinct values first instead of guessing them.
         Useful routes: Radarr /movie (path = movie folder, hasFile), Sonarr /series, Plex /library/sections/ID/all.
         Example, movies without a poster file in their folder:
         tables={"m": {"instance": "radarr", "path": "/movie"}, "f": {"folder": "/movies", "pattern": "*poster.*"}}

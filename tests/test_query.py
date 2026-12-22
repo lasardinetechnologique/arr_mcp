@@ -38,6 +38,7 @@ async def test_join_api_and_files(library):
 async def test_schema_nested_values_and_limit(library):
     mcp, *_ = library
     schema = (await call(mcp, "stack_query", tables=MOVIES))["tables"]["m"]
+    assert schema["example"]["movieFile_mediaInfo_audioLanguages"] == "fre/eng"
     assert schema["rows"] == 3 and "movieFile_mediaInfo_audioLanguages" in schema["columns"]
     res = await call(mcp, "stack_query", tables=MOVIES, limit=1,
                      sql="SELECT title, j.value FROM m, json_each(tags) j WHERE movieFile_mediaInfo_audioLanguages LIKE '%eng%'")
@@ -84,3 +85,9 @@ async def test_invalid_tables(library, table):
     mcp, *_ = library
     with pytest.raises(ToolError):
         await call(mcp, "stack_query", tables={"t": table})
+
+
+async def test_example_skips_empty_values(library):
+    mcp, router, _ = library
+    router.on("GET", f"{RADARR}/movie", [{"id": 1, "x": None}, {"id": 2, "x": {"lang": "fre"}}])
+    assert (await call(mcp, "stack_query", tables=MOVIES))["tables"]["m"]["example"] == {"id": "1", "x_lang": "fre"}
