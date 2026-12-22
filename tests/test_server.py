@@ -265,4 +265,36 @@ async def test_sonarr_episode_languages(env):
         {"id": 1, "seasonNumber": 1, "episodeNumber": 1, "hasFile": True, "episodeFile": FILE},
         {"id": 2, "seasonNumber": 1, "episodeNumber": 2, "hasFile": False}])
     first, second = await call(mcp, "sonarr_episodes", series_id=1, instance="sonarr")
+    assert first["release"] is None and first["added"] == "2026-12-22T15:00:00Z" and "added" not in second
     assert (first["audio"], first["subtitles"]) == ("fre/eng", "fre/eng") and "audio" not in second
+
+
+async def test_history_of_one_episode(env):
+    mcp, router = env
+    base = "https://sonarr.example.test/api/v3/history"
+    router.on("GET", base, {"records": [
+        {"id": 1, "date": "2026-01-01", "eventType": "grabbed", "data": {"indexer": "X", "guid": "g"}},
+        {"id": 2, "date": "2026-03-01", "eventType": "episodeFileRenamed"},
+        {"id": 3, "date": "2026-02-01", "eventType": "episodeFileDeleted", "data": {"reason": "Upgrade"}}]})
+    rows = await call(mcp, "arr_history", instance="sonarr", episode_id=5)
+    assert [r["id"] for r in rows] == [3, 1] and rows[0]["reason"] == "Upgrade" and "guid" not in rows[1]
+    assert router.calls[-1].url.params["episodeId"] == "5"
+    router.on("GET", f"{base}/series", [{"id": 4, "date": "2026-01-01", "eventType": "grabbed"}])
+    assert len(await call(mcp, "arr_history", instance="sonarr", series_id=1)) == 1
+    router.on("GET", "https://radarr.example.test/api/v3/history/movie", [{"id": 5, "date": "x", "eventType": "grabbed"}])
+    assert len(await call(mcp, "arr_history", instance="radarr", movie_id=1)) == 1
+    with pytest.raises(ToolError, match="movie_id is for Radarr"):
+        await call(mcp, "arr_history", instance="sonarr", movie_id=1)
+
+
+async def test_releases_of_another_episode_are_flagged(env):
+    mcp, router = env
+    base = "https://sonarr.example.test/api/v3"
+    router.on("GET", f"{base}/episode/5", {"seasonNumber": 1, "episodeNumber": 7})
+    router.on("GET", f"{base}/release", [
+        {"title": "wrong", "approved": True, "mappedSeasonNumber": 3, "mappedEpisodeNumbers": [7]},
+        {"title": "good", "approved": False, "mappedSeasonNumber": 1, "mappedEpisodeNumbers": [7]},
+        {"title": "pack", "approved": False, "mappedSeasonNumber": 1, "mappedEpisodeNumbers": []}, {"title": "unknown"}])
+    rows = {r["title"]: r for r in await call(mcp, "arr_release_search", instance="sonarr", episode_id=5)}
+    assert list(rows)[-1] == "wrong" and rows["wrong"]["other_episode"] and rows["wrong"]["episodes"] == "S03E07"
+    assert not any("other_episode" in rows[t] for t in ("good", "pack", "unknown"))

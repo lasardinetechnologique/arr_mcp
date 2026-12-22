@@ -43,6 +43,12 @@ def _file_languages(f: dict) -> dict:
     return {"audio": _languages(info.get("audioLanguages")), "subtitles": _languages(info.get("subtitles"))}
 
 
+def _file_origin(e: dict) -> dict:
+    f = e["episodeFile"]
+    return {"minutes_expected": e.get("runtime"), "duration": (f.get("mediaInfo") or {}).get("runTime"), "size": f.get("size"),
+            "release": f.get("sceneName") or f.get("originalFilePath"), "added": f.get("dateAdded")}
+
+
 def _audio_tracks(f: dict) -> list[str]:
     """One line per track, e.g. "fre, VFF, EAC3 5.1": the title often tells VFF, VFQ or VO apart."""
     return [", ".join(str(x) for x in (t.get("language"), t.get("title"),
@@ -160,21 +166,40 @@ def register(mcp: MCPServer) -> None:
         return [pick(m, ["id", "title", "year", "inCinemas", "digitalRelease", "physicalRelease", "hasFile"]) for m in rows]
 
     @tool(mcp)
-    async def arr_history(instance: str | None = None, page_size: int = 30, event_type: str | None = None) -> list:
-        """Recent history (grabs, imports, failures…). event_type e.g.: grabbed, downloadFolderImported, downloadFailed."""
+    async def arr_history(instance: str | None = None, page_size: int = 30, event_type: str | None = None,
+                          series_id: int | None = None, episode_id: int | None = None, movie_id: int | None = None) -> list:
+        """Recent history (grabs, imports, failures…). event_type e.g.: grabbed, downloadFolderImported, downloadFailed.
+        With series_id, episode_id (Sonarr) or movie_id (Radarr): the past of this item only, to know where its file comes
+        from and what it replaced. Renames are left out unless asked for with event_type=episodeFileRenamed/movieFileRenamed."""
         c = state.s().get(ARR, instance)
+        if (movie_id and c.cfg.type == "sonarr") or ((series_id or episode_id) and c.cfg.type == "radarr"):
+            raise ToolError("series_id and episode_id are for Sonarr, movie_id is for Radarr.")
         params: dict[str, Any] = {"pageSize": page_size, "sortKey": "date", "sortDirection": "descending"}
         if c.cfg.type == "sonarr":
             params["includeSeries"] = "true"
             params["includeEpisode"] = "true"
         else:
             params["includeMovie"] = "true"
-        h = await c.get("/history", params=params)
+        item = bool(series_id or episode_id or movie_id)
+        if episode_id:
+            records = (await c.get("/history", params={**params, "episodeId": episode_id, "pageSize": 200})).get("records", [])
+        elif series_id:
+            records = await c.get("/history/series", params={"seriesId": series_id, "includeEpisode": "true"})
+        elif movie_id:
+            records = await c.get("/history/movie", params={"movieId": movie_id})
+        else:
+            records = (await c.get("/history", params=params)).get("records", [])
         out = []
-        for r in h.get("records", []):
+        for r in sorted(records, key=lambda r: r.get("date") or "", reverse=True) if item else records:
             if event_type and r.get("eventType") != event_type:
                 continue
+            if item and not event_type and str(r.get("eventType")).endswith("Renamed"):
+                continue
+            if item and len(out) >= page_size:
+                break
             row = pick(r, ["id", "date", "eventType", "sourceTitle", "downloadId"])
+            if item:  # reason: why a file was deleted; droppedPath: the downloaded file
+                row |= {k: v for k, v in (r.get("data") or {}).items() if k in ("reason", "droppedPath", "indexer") and v}
             row["quality"] = ((r.get("quality") or {}).get("quality") or {}).get("name")
             if r.get("series"):
                 row["series"] = r["series"].get("title")
@@ -226,16 +251,31 @@ def register(mcp: MCPServer) -> None:
     @tool(mcp)
     async def arr_release_search(instance: str | None = None, episode_id: int | None = None,
                                  movie_id: int | None = None, limit: int = 25) -> list:
-        """Interactive release search (like the 'manual search' button). Provide episode_id (Sonarr) or movie_id (Radarr)."""
+        """Interactive release search (like the 'manual search' button). Provide episode_id (Sonarr) or movie_id (Radarr).
+        `episodes` is what the release contains according to its name. other_episode=true: it is NOT the requested one,
+        never grab it for this episode."""
         c = state.s().get(ARR, instance)
         params = {"episodeId": episode_id} if c.cfg.type == "sonarr" else {"movieId": movie_id}
         if not any(params.values()):
             raise ToolError("episode_id (Sonarr) or movie_id (Radarr) required")
         rels = await c.get("/release", params=params)
-        rels.sort(key=lambda r: (not r.get("approved"), -(r.get("customFormatScore") or 0), -(r.get("seeders") or 0)))
+        wanted = None
+        if c.cfg.type == "sonarr" and rels:
+            e = await c.get(f"/episode/{episode_id}")
+            wanted = (e.get("seasonNumber"), e.get("episodeNumber"))
+
+        def content(r: dict) -> dict:
+            season = r.get("mappedSeasonNumber", r.get("seasonNumber"))
+            numbers = r.get("mappedEpisodeNumbers") or r.get("episodeNumbers") or []
+            if wanted is None or season is None:
+                return {}
+            other = season != wanted[0] or bool(numbers and wanted[1] not in numbers)
+            return {"episodes": f"S{season:02}" + "".join(f"E{n:02}" for n in numbers)} | ({"other_episode": True} if other else {})
+
+        rels.sort(key=lambda r: ("other_episode" in content(r), not r.get("approved"), -(r.get("customFormatScore") or 0), -(r.get("seeders") or 0)))
         return [{
             "guid": r.get("guid"), "indexerId": r.get("indexerId"), "indexer": r.get("indexer"),
-            "title": r.get("title"), "size": r.get("size"), "seeders": r.get("seeders"),
+            "title": r.get("title"), **content(r), "size": r.get("size"), "seeders": r.get("seeders"),
             "quality": ((r.get("quality") or {}).get("quality") or {}).get("name"),
             "customFormatScore": r.get("customFormatScore"), "approved": r.get("approved"),
             "rejections": r.get("rejections"), "age": r.get("age"),
@@ -363,14 +403,17 @@ def register(mcp: MCPServer) -> None:
 
     @tool(mcp)
     async def sonarr_episodes(series_id: int, instance: str | None = None, season: int | None = None) -> list:
-        """Episodes of a series (with episode id, file id, quality, audio and subtitle languages of the file)."""
+        """Episodes of a series (with episode id, file id, quality, audio and subtitle languages of the file).
+        For one season, or a series of up to 100 episodes, also: minutes expected, and duration, size, release name and date
+        of the file. Two files with the same duration, or a duration far from the expected one, reveal a wrong file."""
         c = state.s().get("sonarr", instance)
         eps = await c.get("/episode", params={"seriesId": series_id, "seasonNumber": season, "includeEpisodeFile": "true"})
         return [{"id": e.get("id"), "code": f"S{e.get('seasonNumber', 0):02}E{e.get('episodeNumber', 0):02}",
                  "title": e.get("title"), "airDate": e.get("airDate"), "monitored": e.get("monitored"),
                  "hasFile": e.get("hasFile"), "episodeFileId": e.get("episodeFileId") or None,
                  "quality": (((e.get("episodeFile") or {}).get("quality") or {}).get("quality") or {}).get("name"),
-                 **(_file_languages(e["episodeFile"]) if e.get("episodeFile") else {})}
+                 **(_file_languages(e["episodeFile"]) if e.get("episodeFile") else {}),
+                 **(_file_origin(e) if e.get("episodeFile") and len(eps) <= 100 else {})}
                 for e in eps]
 
     @tool(mcp)

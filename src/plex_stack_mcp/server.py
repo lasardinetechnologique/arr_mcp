@@ -31,6 +31,10 @@ Tautulli (watch statistics), Scrutiny (disk health) and the stack's Docker conta
   Always tell the user whether poster.jpg was saved in the movie folder, and why if it was not.
 - Blocked imports: arr_import_check says what each file really contains and why it was refused; explain it, then
   arr_import_files. Prefer another release over importing a file with real problems.
+- A file that does not contain the right episode or movie (often a release misnamed by its uploader): compare durations with
+  sonarr_episodes, then find where the file comes from and what it replaced with arr_history (series_id, episode_id or
+  movie_id). The previous, good download may still be in the torrent client: import it again (arr_import_files) rather than
+  downloading. Otherwise grab another release, checking that it is the right episode and not the same bad one.
 - Questions about many items (how many, which ones, missing, duplicates, comparisons between services or with the files on
   disk): use `stack_query`, a single SQL query over whole lists, instead of listing or checking items one by one.
 - `stack_raw_api` gives access to any API route not covered by a dedicated tool.
