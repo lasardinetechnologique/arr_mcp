@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import mimetypes
 from pathlib import Path
 from typing import Any, Literal
 
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ..client import ServiceClient, confirm_or_preview, pick, require_write, tool
@@ -51,6 +52,27 @@ async def _lock(c: ServiceClient, rating_key: str, kind: Kind, locked: bool) -> 
     field = "thumb" if kind == "poster" else "art"
     await c.put(f"/library/sections/{section}/all",
                 params={"type": type_num, "id": rating_key, f"{field}.locked": int(locked)})
+
+
+async def _thumbnail(c: ServiceClient, thumb: str | None) -> Image | str:
+    """Small version of a poster, resized by Plex; a short message if it cannot be read."""
+    if not thumb:
+        return "(no poster)"
+    try:
+        r = await c.get("/photo/:/transcode", raw=True, headers={"Accept": "image/*"},
+                        params={"url": thumb, "width": 300, "height": 450, "minSize": 1, "upscale": 0})
+    except ToolError as e:
+        return f"(unreadable: {str(e)[:150]})"
+    ctype = r.headers.get("content-type", "").split(";")[0]
+    if not ctype.startswith("image/"):
+        return f"(not an image: {ctype})"
+    return Image(data=r.content, format=ctype.removeprefix("image/"))
+
+
+async def _gallery(c: ServiceClient, entries: list[tuple[str, str | None]]) -> list[Any]:
+    """Caption, image, caption, image…"""
+    images = await asyncio.gather(*(_thumbnail(c, thumb) for _, thumb in entries))
+    return [x for (caption, _), image in zip(entries, images) for x in (caption, image)]
 
 
 def register(mcp: MCPServer) -> None:
@@ -150,6 +172,43 @@ def register(mcp: MCPServer) -> None:
         items = _mc(await c.get(f"/library/metadata/{rating_key}/{path}")).get("Metadata") or []
         return [{"key": a.get("ratingKey"), "provider": a.get("provider"), "selected": bool(a.get("selected")),
                  "thumb": a.get("thumb")} for a in items]
+
+    @mcp.tool(structured_output=False)
+    async def plex_view_posters(rating_key: str, offset: int = 0, limit: int = 8,
+                                instance: str | None = None) -> list[Any]:
+        """SEE the posters available for an item (images), to choose one on its looks: language, extra text…
+        Then apply it with plex_select_artwork and the `key` of the caption. Page with offset (limit: 12 at most)."""
+        c = state.s().get("plex", instance)
+        items = _mc(await c.get(f"/library/metadata/{rating_key}/posters")).get("Metadata") or []
+        page = items[offset:offset + max(1, min(limit, 12))]
+        head = f"{len(items)} posters, showing {offset + 1}-{offset + len(page)}" if page else f"{len(items)} posters, none here"
+        return [head, *await _gallery(c, [
+            (f"key={a.get('ratingKey')} provider={a.get('provider')}{' SELECTED' if a.get('selected') else ''}",
+             a.get("thumb")) for a in page])]
+
+    @mcp.tool(structured_output=False)
+    async def plex_review_posters(section_id: str, limit: int = 8, skip: int = 0,
+                                  instance: str | None = None) -> list[Any]:
+        """SEE the current poster of the library's items whose poster is not locked yet (locked = already reviewed).
+        For each one: if it is fine, lock it with plex_lock_artwork; otherwise look for another with plex_view_posters.
+        Reviewed items leave the list, so call again with the same `skip`, which only counts the items left undecided."""
+        c = state.s().get("plex", instance)
+        rows = _mc(await c.get(f"/library/sections/{section_id}/all",
+                               params={"sort": "addedAt:desc"})).get("Metadata") or []
+        limit = max(1, min(limit, 12))
+        todo: list[dict] = []
+        # listings may omit the locked fields: read the full metadata, by batches, until the page is full
+        for i in range(0, len(rows), 50):
+            ids = ",".join(str(m["ratingKey"]) for m in rows[i:i + 50])
+            full = _mc(await c.get(f"/library/metadata/{ids}")).get("Metadata") or []
+            todo += [m for m in full if "thumb" not in _item(m).get("lockedFields", [])]
+            if len(todo) >= skip + limit:
+                break
+        page = todo[skip:skip + limit]
+        head = f"{len(page)} posters to review" if page else f"Nothing left to review ({len(rows)} items, {skip} skipped)"
+        return [head, *await _gallery(c, [
+            (f"rating_key={m.get('ratingKey')} {m.get('title')} ({m.get('year')})"
+             + (f" original title: {m['originalTitle']}" if m.get("originalTitle") else ""), m.get("thumb")) for m in page])]
 
     @tool(mcp)
     async def plex_set_artwork_from_url(rating_key: str, url: str, kind: Kind = "poster", lock: bool = True,

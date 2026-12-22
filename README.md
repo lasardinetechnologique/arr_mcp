@@ -109,6 +109,9 @@ the path is `/artwork/my-image.jpg`.
 Several keys are accepted (`MCP_AUTH_TOKEN=key1,key2`), so you can rotate them without downtime. Without a key, the server refuses
 to start in HTTP mode (except with `--no-auth`, reserved for a proxy that authenticates by itself).
 
+**House rules**: `MCP_EXTRA_INSTRUCTIONS` adds your own standing instructions, sent to Claude with every connection
+(e.g. `Posters must show no text other than the title.`).
+
 ## Reverse proxy: things to watch
 
 - **Authelia, Authentik and other forward-auth setups**: API calls can't get through a login page.
@@ -138,6 +141,7 @@ In Plex Web, open a movie, then `⋯` > *Get Info* > *View XML*: the URL ends wi
 - "Add Frieren to sonarr_anime and start the search"
 - "What's stuck in the radarr_remux queue? Remove the failed releases and blocklist them"
 - "Which Seerr requests are pending? Approve the ones from Alex"
+- "Review the posters of my movies: only the title may appear on them, in French or in the original language"
 - "Put this poster on season 2 of The Bear: https://…"
 - "Apply C:\Posters\dune.png as the poster for the movie Dune in Plex"
 - "List torrents that have been stopped for more than a week with a ratio above 2"

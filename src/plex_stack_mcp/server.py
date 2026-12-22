@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 import sys
 from contextlib import asynccontextmanager
 from typing import Any, Literal
@@ -24,7 +25,8 @@ Control of the Plex stack: Sonarr, Radarr, Prowlarr, qBittorrent, Plex, Seerr, W
 - Destructive tools (deleting series/movies/files/torrents/users/requests)
   return a preview first; only re-run them with confirm=true after the user explicitly agrees.
 - Plex posters: find the ratingKey with plex_search, then use plex_set_artwork_from_url or
-  plex_upload_artwork_file (automatic locking).
+  plex_upload_artwork_file (automatic locking). plex_view_posters and plex_review_posters return the
+  images themselves: look at them before choosing.
 - `stack_raw_api` gives access to any API route not covered by a dedicated tool.
 """
 
@@ -41,7 +43,10 @@ def build_server(stack: Stack | None = None) -> MCPServer:
 
     if stack is not None:
         state.stack = stack
-    mcp = MCPServer("plex-stack", instructions=INSTRUCTIONS, version=__version__, lifespan=lifespan)
+    # house rules of this installation, e.g. how posters must look
+    extra = os.environ.get("MCP_EXTRA_INSTRUCTIONS", "").strip()
+    instructions = f"{INSTRUCTIONS}\nRules set by the owner of this server:\n{extra}\n" if extra else INSTRUCTIONS
+    mcp = MCPServer("plex-stack", instructions=instructions, version=__version__, lifespan=lifespan)
 
     @tool(mcp)
     async def stack_instances() -> list:
@@ -143,8 +148,6 @@ def main() -> None:
     if args.transport == "sse":
         mcp.run(transport="sse", host=args.host, port=args.port)
         return
-
-    import os
 
     import uvicorn
 
