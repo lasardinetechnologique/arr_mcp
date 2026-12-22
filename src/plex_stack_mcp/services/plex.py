@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import mimetypes
 from pathlib import Path
 from typing import Any, Literal
@@ -74,6 +75,36 @@ async def _gallery(c: ServiceClient, entries: list[tuple[str, str | None]]) -> l
     """Caption, image, caption, image…"""
     images = await asyncio.gather(*(_thumbnail(c, thumb) for _, thumb in entries))
     return [x for (caption, _), image in zip(entries, images) for x in (caption, image)]
+
+
+async def _save_to_folder(c: ServiceClient, rating_key: str, image: bytes | None = None) -> str | None:
+    """Copy the poster of a movie next to its video files (poster.jpg). Without `image`, the one selected in Plex.
+    Never raises: Plex already has the poster at this point."""
+    if not os.environ.get("POSTER_FOLDERS"):
+        return None
+    try:
+        m = await _meta(c, rating_key)
+        if m.get("type") != "movie":
+            return "not saved in the folder: movies only"
+        files = [p["file"] for media in m.get("Media") or [] for p in media.get("Part") or [] if p.get("file")]
+        folders = posters.movie_folders(files)
+        if not folders:
+            return "NOT saved in the folder: movie folder not found in POSTER_FOLDERS (same paths as in Plex?)"
+        if image is None:
+            listed = _mc(await c.get(f"/library/metadata/{rating_key}/posters")).get("Metadata") or []
+            selected = next((p["key"] for p in listed if p.get("selected") and p.get("key")), None)
+            if not selected:
+                return "NOT saved in the folder: no poster selected in Plex"
+            r = await c.get("/photo/:/transcode", raw=True, headers={"Accept": "image/jpeg"}, params={
+                "url": selected, "width": 2000, "height": 3000, "minSize": 1, "upscale": 0, "format": "jpeg"})
+            image = r.content
+        for d in folders:
+            await asyncio.to_thread(posters.save_poster, d, image)
+        return "saved: " + ", ".join(str(d / "poster.jpg") for d in folders)
+    except OSError as e:
+        return f"NOT saved in the folder: {e.strerror} (check the user and the volume of the MCP container)"
+    except ToolError as e:
+        return f"NOT saved in the folder: {e}"
 
 
 async def _tmdb_movie(m: dict) -> posters.Movie:
@@ -247,6 +278,7 @@ def register(mcp: MCPServer) -> None:
         """Replace the poster of a movie or show with one showing only its title. Searches TMDB, and a vision model reads
         the text of each candidate. A sure match is applied and locked right away; otherwise the best candidates are
         returned as images: ask the user, then use plex_set_artwork_from_url.
+        If POSTER_FOLDERS is set, the poster is also written as poster.jpg in the folder of the movie.
         keep_if_ok=true first checks the current poster, and just locks it if it is fine (useful to go through a library).
         If the user dislikes a result, call again with its URL in exclude_urls. apply=false only proposes."""
         c = state.s().get("plex", instance)
@@ -258,9 +290,12 @@ def register(mcp: MCPServer) -> None:
         if keep_if_ok and m.get("thumb"):
             verdict, _ = await _judge_current(c, m, movie)
             if verdict.sure:
+                saved = None
                 if apply:
                     await _lock(c, rating_key, "poster", True)
-                return [f"{name}: the current poster is fine{', now locked' if apply else ''}. {verdict.summary()}"]
+                    saved = await _save_to_folder(c, rating_key)
+                return [f"{name}: the current poster is fine{', now locked' if apply else ''}. {verdict.summary()}"
+                        + (f" File: {saved}." if saved else "")]
         todo = [p for p in movie.candidates if p["url"] not in (exclude_urls or [])][:max(1, min(max_checked, 20))]
         checked: list[tuple[dict, posters.Verdict, Image]] = []
         failures: list[str] = []
@@ -282,7 +317,15 @@ def register(mcp: MCPServer) -> None:
                     return [f"Proposal for {head}", image]
                 await c.post(f"/library/metadata/{rating_key}/posters", params={"url": p["url"]})
                 await _lock(c, rating_key, "poster", True)
-                return [f"Applied and locked. {head}", image]
+                saved = None
+                if os.environ.get("POSTER_FOLDERS"):
+                    try:
+                        full, _ = await posters.download(p["url"])
+                    except ToolError as e:
+                        saved = f"NOT saved in the folder: {e}"
+                    else:
+                        saved = await _save_to_folder(c, rating_key, full)
+                return [f"Applied and locked. {head}" + (f" File: {saved}." if saved else ""), image]
         if failures and not checked:
             raise ToolError(f"No poster could be checked: {failures[0]}")
         # nothing sure: show the closest ones, title only first, then the least extra text
@@ -305,7 +348,8 @@ def register(mcp: MCPServer) -> None:
         await c.post(f"/library/metadata/{rating_key}/{path}", params={"url": url})
         if lock:
             await _lock(c, rating_key, kind, True)
-        return {"ok": True, "rating_key": rating_key, "kind": kind, "locked": lock}
+        saved = await _save_to_folder(c, rating_key) if kind == "poster" else None
+        return {"ok": True, "rating_key": rating_key, "kind": kind, "locked": lock} | ({"file": saved} if saved else {})
 
     @tool(mcp)
     async def plex_upload_artwork_file(rating_key: str, file_path: str, kind: Kind = "poster", lock: bool = True,
@@ -325,7 +369,9 @@ def register(mcp: MCPServer) -> None:
                      headers={"Content-Type": ctype})
         if lock:
             await _lock(c, rating_key, kind, True)
-        return {"ok": True, "rating_key": rating_key, "kind": kind, "file": str(p), "locked": lock}
+        saved = await _save_to_folder(c, rating_key) if kind == "poster" else None
+        return {"ok": True, "rating_key": rating_key, "kind": kind, "file": str(p), "locked": lock} | (
+            {"saved": saved} if saved else {})
 
     @tool(mcp)
     async def plex_select_artwork(rating_key: str, artwork_key: str, kind: Kind = "poster", lock: bool = True,
@@ -337,7 +383,9 @@ def register(mcp: MCPServer) -> None:
         await c.put(f"/library/metadata/{rating_key}/{path}", params={"url": artwork_key})
         if lock:
             await _lock(c, rating_key, kind, True)
-        return {"ok": True, "rating_key": rating_key, "selected": artwork_key, "locked": lock}
+        saved = await _save_to_folder(c, rating_key) if kind == "poster" else None
+        return {"ok": True, "rating_key": rating_key, "selected": artwork_key, "locked": lock} | (
+            {"file": saved} if saved else {})
 
     @tool(mcp)
     async def plex_lock_artwork(rating_key: str, locked: bool, kind: Kind = "poster",

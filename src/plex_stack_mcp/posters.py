@@ -8,6 +8,7 @@ import os
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -44,6 +45,26 @@ def min_confidence() -> float:
 def languages() -> list[str]:
     """Accepted title languages, besides the original one."""
     return [x.strip().lower() for x in (os.environ.get("POSTER_LANGUAGES") or "en").split(",") if x.strip()]
+
+
+def movie_folders(files: list[str]) -> list[Path]:
+    """Folders of these video files where poster.jpg may be written: strictly inside one of POSTER_FOLDERS."""
+    roots = [Path(x.strip()).resolve() for x in (os.environ.get("POSTER_FOLDERS") or "").split(",") if x.strip()]
+    folders = dict.fromkeys(Path(f).parent.resolve() for f in files)
+    return [d for d in folders if d.is_dir() and any(r in d.parents for r in roots)]
+
+
+def save_poster(folder: Path, image: bytes) -> None:
+    """Write poster.jpg, readable by everyone, never leaving a partial file."""
+    if not image.startswith(b"\xff\xd8\xff"):
+        raise ToolError("not a JPEG image")
+    tmp = folder / f".poster-{os.getpid()}.tmp"
+    try:
+        tmp.write_bytes(image)
+        tmp.chmod(0o644)
+        tmp.replace(folder / "poster.jpg")
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 @dataclass

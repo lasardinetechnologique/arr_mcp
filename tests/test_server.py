@@ -141,11 +141,12 @@ async def test_add_series_defaults_anime(env):
     assert body["addOptions"]["searchForMissingEpisodes"] is True
 
 
-async def test_qbit_login_relogin_and_v5_fallback(env):
+@pytest.mark.parametrize("ok", [httpx.Response(200, text="Ok."), httpx.Response(204)])
+async def test_qbit_login_relogin_and_v5_fallback(env, ok):
     mcp, router = env
     base = "https://qbit.example.test/api/v2"
     logins = []
-    router.on("POST", f"{base}/auth/login", lambda r: (logins.append(r), httpx.Response(200, text="Ok."))[1])
+    router.on("POST", f"{base}/auth/login", lambda r: (logins.append(r), ok)[1])
     state_ = {"n": 0}
 
     def stop(r):

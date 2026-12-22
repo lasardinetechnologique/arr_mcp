@@ -70,7 +70,7 @@ class ServiceClient:
                 "/auth/login",
                 data={"username": self.cfg.username, "password": self.cfg.password or ""},
             )
-            if r.status_code != 200 or r.text.strip() != "Ok.":
+            if r.status_code != 204 and (r.status_code != 200 or r.text.strip() != "Ok."):  # 204: recent versions
                 raise ToolError(f"[{self.cfg.name}] qBittorrent login failed: {r.status_code} {r.text[:200]}")
             self._qbit_logged_in = True
 

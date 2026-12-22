@@ -195,6 +195,19 @@ the closest ones are shown so that you can decide. Posters are sent to OpenRoute
 | `POSTER_LANGUAGES` | accepted title languages besides the original one, in order (default `en`) |
 | `POSTER_MODEL` | vision model (default `mistralai/mistral-5-nano`) |
 | `POSTER_MIN_CONFIDENCE` | below this, you are asked (default `0.9`) |
+| `POSTER_FOLDERS` | optional: movie library folders where the chosen poster is also written |
+
+With `POSTER_FOLDERS`, every poster chosen through the tools is also written as `poster.jpg` in the folder of the movie, replacing
+the existing one. No other file is touched. Mount the libraries **at the same paths as in the Plex container**, and run the
+container as the owner of the files:
+
+```yaml
+    user: "1000:1000"
+    environment:
+      POSTER_FOLDERS: /data/movies
+    volumes:
+      - /srv/movies:/data/movies   # same as in the plex service
+```
 
 ### What has no dedicated tool (reachable via `stack_raw_api`)
 

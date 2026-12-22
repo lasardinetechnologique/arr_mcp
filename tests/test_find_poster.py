@@ -14,6 +14,7 @@ from plex_stack_mcp.config import Config, InstanceConfig
 from plex_stack_mcp.server import build_server
 from plex_stack_mcp.state import state
 
+JPEG = b"\xff\xd8\xff"
 TITLES = ["Dune: Part Two", "Dune : Deuxième partie"]
 
 
@@ -29,11 +30,15 @@ def test_matches_non_latin_title():
     assert posters.matches_title("千と千尋の 神隠し", ["千と千尋の神隠し"])
 
 
+files: list[str] = []  # video files of the movie
+
+
 @pytest.fixture
 def env(monkeypatch):
     for k, v in {"TMDB_API_KEY": "tk", "OPENROUTER_API_KEY": "ok", "POSTER_LANGUAGES": "fr"}.items():
         monkeypatch.setenv(k, v)
     plex: list[httpx.Request] = []
+    files.clear()
     reads: dict[str, dict] = {}  # image content -> what the model answers
 
     def outside(r: httpx.Request) -> httpx.Response:
@@ -48,7 +53,7 @@ def env(monkeypatch):
             return httpx.Response(200, json={"title": TITLES[0], "original_title": TITLES[0], "original_language": "en",
                 "translations": {"translations": [{"iso_639_1": "fr", "data": {"title": TITLES[1]}}]}})
         if r.url.host == "image.tmdb.org":
-            return httpx.Response(200, content=r.url.path.split("/")[-1].encode(), headers={"content-type": "image/jpeg"})
+            return httpx.Response(200, content=JPEG * r.url.path.startswith("/t/p/original") + r.url.path.split("/")[-1].encode(), headers={"content-type": "image/jpeg"})
         body = json.loads(r.content)
         import base64
         image = base64.b64decode(body["messages"][0]["content"][1]["image_url"]["url"].split(",")[1]).decode()
@@ -56,10 +61,15 @@ def env(monkeypatch):
 
     def server(r: httpx.Request) -> httpx.Response:
         plex.append(r)
+        if r.url.path.endswith("/posters") and r.method == "GET":
+            return httpx.Response(200, json={"MediaContainer": {"Metadata": [{"key": "/a"}, {"key": "/b", "selected": True}]}})
+        if r.url.params.get("url") == "/b":
+            return httpx.Response(200, content=JPEG + b"selected", headers={"content-type": "image/jpeg"})
         if r.url.path == "/photo/:/transcode":
             return httpx.Response(200, content=b"current", headers={"content-type": "image/jpeg"})
         return httpx.Response(200, json={"MediaContainer": {"Metadata": [
             {"ratingKey": "1", "type": "movie", "title": "Dune", "year": 2024, "thumb": "/t", "librarySectionID": 1,
+             "Media": [{"Part": [{"file": f}]} for f in files],
              "Guid": [{"id": "imdb://tt1"}, {"id": "tmdb://693134"}]}]}})
 
     monkeypatch.setattr(posters, "transport", httpx.MockTransport(outside))
@@ -116,3 +126,34 @@ async def test_check_only_reads(env):
     reads["current"] = read()
     assert ": OK" in (await mcp.call_tool("plex_check_poster", {"rating_key": "1"})).content[0].text
     assert not writes(plex)
+
+
+async def test_poster_saved_in_every_movie_folder(env, monkeypatch, tmp_path):
+    mcp, _, reads = env
+    root, other = tmp_path / "movies", tmp_path / "other"
+    a, b, outside = root / "Dune {a}", root / "Dune {b}", other / "Dune"
+    for d in (a, b, outside):
+        d.mkdir(parents=True)
+    (root / "link").symlink_to(outside)
+    (a / "poster.jpg").write_bytes(b"old")
+    (a / "Dune.mkv").write_bytes(b"video")
+    files.extend(map(str, [a / "Dune.mkv", b / "Dune.mkv", outside / "Dune.mkv", root / "loose.mkv", root / "link" / "Dune.mkv"]))
+    monkeypatch.setenv("POSTER_FOLDERS", str(root))
+    reads["fr1.jpg"] = reads["fr2.jpg"] = reads["en.jpg"] = read()
+    out = (await mcp.call_tool("plex_find_poster", {"rating_key": "1"})).content[0].text
+    assert "File: saved" in out
+    assert (a / "poster.jpg").read_bytes() == (b / "poster.jpg").read_bytes() == JPEG + b"fr1.jpg"
+    assert sorted(p.name for p in a.iterdir()) == ["Dune.mkv", "poster.jpg"] and (a / "poster.jpg").stat().st_mode & 0o777 == 0o644
+    assert not list(outside.iterdir()) and not (root / "poster.jpg").exists()  # outside, or not in its own folder
+    # chosen by the user: the poster selected in Plex is saved
+    await mcp.call_tool("plex_set_artwork_from_url", {"rating_key": "1", "url": "https://x.example.test/p.png"})
+    assert (a / "poster.jpg").read_bytes() == JPEG + b"selected"
+
+
+async def test_folder_problem_is_reported(env, monkeypatch, tmp_path):
+    mcp, plex, reads = env
+    reads["fr1.jpg"] = reads["fr2.jpg"] = reads["en.jpg"] = read()
+    files.append("/elsewhere/Dune/Dune.mkv")
+    monkeypatch.setenv("POSTER_FOLDERS", str(tmp_path))
+    out = (await mcp.call_tool("plex_find_poster", {"rating_key": "1"})).content[0].text
+    assert "Applied and locked" in out and "NOT saved" in out and writes(plex)
