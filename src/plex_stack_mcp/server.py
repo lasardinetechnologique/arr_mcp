@@ -15,7 +15,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from . import __version__
 from .client import Stack, confirm_or_preview, require_write, tool
 from .config import load_config
-from .services import arr, docker, imports, plex, prowlarr, qbittorrent, scrutiny, seerr, tautulli, wizarr
+from .services import arr, docker, imports, plex, prowlarr, qbittorrent, query, scrutiny, seerr, tautulli, wizarr
 from .state import state
 
 INSTRUCTIONS = """\
@@ -31,6 +31,8 @@ Tautulli (watch statistics), Scrutiny (disk health) and the stack's Docker conta
   Always tell the user whether poster.jpg was saved in the movie folder, and why if it was not.
 - Blocked imports: arr_import_check says what each file really contains and why it was refused; explain it, then
   arr_import_files. Prefer another release over importing a file with real problems.
+- Questions about many items (how many, which ones, missing, duplicates, comparisons between services or with the files on
+  disk): use `stack_query`, a single SQL query over whole lists, instead of listing or checking items one by one.
 - `stack_raw_api` gives access to any API route not covered by a dedicated tool.
 """
 
@@ -95,14 +97,7 @@ def build_server(stack: Stack | None = None) -> MCPServer:
         """Raw call to an instance's API. `path` is relative to the service's API prefix
         (/api/v3 Sonarr/Radarr, /api/v1 Prowlarr/Seerr, /api Wizarr, /api/v2 qBittorrent, /api Tautulli/Scrutiny, Plex root).
         E.g.: instance=sonarr_anime, GET /system/status. POST/PUT require write access; DELETE requires confirm=true."""
-        stack = state.s()
-        if instance not in stack.clients:
-            raise ToolError(f"Unknown instance '{instance}'. Available: {sorted(stack.clients)}")
-        c = stack.clients[instance]
-        if c.cfg.type == "docker":
-            raise ToolError("Not available for Docker, whose raw answers contain secrets: use the docker_* tools.")
-        if c.cfg.type == "tautulli" and not str((params or {}).get("cmd", "")).startswith("get_"):
-            raise ToolError("Tautulli: only the get_* commands are allowed (path /v2, params {cmd: get_...}).")
+        c = state.s().raw(instance, params)
         if method != "GET":
             require_write(c)
         if method == "DELETE" and (p := confirm_or_preview(confirm, "raw_delete", {"instance": instance, "path": path,
@@ -110,7 +105,7 @@ def build_server(stack: Stack | None = None) -> MCPServer:
             return p
         return await c.request(method, path, params=params, json=json_body, data=form)
 
-    for module in (arr, imports, prowlarr, qbittorrent, plex, seerr, wizarr, tautulli, scrutiny, docker):
+    for module in (arr, imports, prowlarr, qbittorrent, plex, seerr, wizarr, tautulli, scrutiny, docker, query):
         module.register(mcp)
     return mcp
 

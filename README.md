@@ -154,7 +154,7 @@ In Plex Web, open a movie, then `⋯` > *Get Info* > *View XML*: the URL ends wi
 
 | Area | Tools |
 |---|---|
-| General | `stack_instances`, `stack_health`, `stack_raw_api` (any API route) |
+| General | `stack_instances`, `stack_health`, `stack_query` (read-only SQL over API lists and media files), `stack_raw_api` (any API route) |
 | Sonarr and Radarr (shared) | `arr_config`, `arr_queue`, `arr_queue_remove`, `arr_calendar`, `arr_history`, `arr_wanted`, `arr_command`, `arr_release_search`, `arr_release_grab`, `arr_import_check`, `arr_import_files` |
 | Files | `media_files`, `media_analyze`, `media_screenshots` |
 | Sonarr | `sonarr_lookup`, `sonarr_list_series`, `sonarr_get_series`, `sonarr_add_series`, `sonarr_update_series`, `sonarr_delete_series`, `sonarr_episodes`, `sonarr_set_episodes_monitored`, `sonarr_search`, `sonarr_delete_episode_files` |
@@ -226,6 +226,13 @@ them, by copy or hard link so that seeding goes on. This server itself never wri
       - /srv/downloads:/downloads:ro
       - /srv/media:/media:ro
 ```
+
+### Questions about a whole library
+
+`stack_query` lets the model answer questions such as "how many movies have no poster file?" with one SQL query. It loads API lists
+(GET only) and file listings into a temporary in-memory SQLite database, where only `SELECT` is possible: no code is executed, nothing
+can be changed, and credentials are masked beforehand. File listings need `MEDIA_FOLDERS` to include the library folders, mounted
+at the same paths as in Sonarr/Radarr (read-only is enough).
 
 ### What has no dedicated tool (reachable via `stack_raw_api`)
 

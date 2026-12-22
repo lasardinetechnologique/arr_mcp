@@ -169,6 +169,20 @@ class Stack:
             f"{sorted(c.cfg.name for c in candidates)}"
         )
 
+    def raw(self, instance: str, params: dict[str, Any] | None) -> ServiceClient:
+        """The client for a call to a route chosen by the caller, if this service allows it."""
+        if instance not in self.clients:
+            raise ToolError(f"Unknown instance '{instance}'. Available: {sorted(self.clients)}")
+        c = self.clients[instance]
+        if c.cfg.type == "docker":
+            raise ToolError("Not available for Docker, whose raw answers contain secrets: use the docker_* tools.")
+        if c.cfg.type == "tautulli" and not str((params or {}).get("cmd", "")).startswith("get_"):
+            raise ToolError("Tautulli: only the get_* commands are allowed (path /v2, params {cmd: get_...}).")
+        return c
+
+    async def read(self, instance: str, path: str, params: dict[str, Any] | None) -> Any:
+        return await self.raw(instance, params).get(path, params=params)
+
     async def aclose(self) -> None:
         await asyncio.gather(*(c.aclose() for c in self.clients.values()))
 
