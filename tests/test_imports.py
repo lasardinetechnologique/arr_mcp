@@ -53,7 +53,7 @@ def env(monkeypatch, tmp_path):
     quality = {"quality": {"id": 7, "name": "Bluray-1080p"}}
     file = {"path": path, "size": 5, "folderName": "Dune.2024", "quality": quality, "languages": [{"id": 2, "name": "French"}],
             "releaseGroup": "A", "indexerFlags": 0, "rejections": [{"reason": "Not an upgrade", "type": "permanent"}]}
-    movie = {"id": 5, "title": "Dune", "year": 2024, "runtime": 166, "hasFile": True}
+    movie = {"id": 5, "title": "Dune", "year": 2024, "runtime": 166}  # Radarr leaves out hasFile here
 
     def answer(r: httpx.Request) -> httpx.Response:
         if r.url.path.endswith("/command"):
@@ -64,6 +64,8 @@ def env(monkeypatch, tmp_path):
                 {"title": "Dune", "downloadId": "AB", "trackedDownloadState": "importBlocked"},
                 {"title": "Dune", "downloadId": "AB", "trackedDownloadState": "importBlocked"},
                 {"title": "Other", "downloadId": "CD", "trackedDownloadState": "downloading"}]})
+        if r.url.path.endswith("/movie/5"):
+            return httpx.Response(200, json=movie | {"hasFile": True})
         if r.url.path.endswith("/movie/6"):
             return httpx.Response(200, json=movie | {"id": 6, "title": "Dune 2", "hasFile": False})
         if r.url.path.endswith("/manualimport"):
@@ -151,3 +153,24 @@ async def test_screenshots(env, tmp_path):
     assert "no readable frame" in out[0].text and len(out) == 1
     with pytest.raises(ToolError, match="Outside"):
         await mcp.call_tool("media_screenshots", {"path": "/etc/passwd"})
+
+
+@pytest.mark.parametrize(("real", "replaces"), [({5: True}, True), ({5: False}, False), ({}, True)])
+@pytest.mark.parametrize("many", [False, True])
+async def test_existing_file_is_checked_on_the_movie(real, replaces, many):
+    """When in doubt, a file would be replaced: the client must ask."""
+    from plex_stack_mcp.client import ServiceClient
+    from plex_stack_mcp.services.imports import _candidates, _target
+
+    movies = [{"id": i, "hasFile": h} for i, h in real.items()]
+
+    def answer(r: httpx.Request) -> httpx.Response:
+        if r.url.path.endswith("/manualimport"):
+            return httpx.Response(200, json=[{"movie": {"id": i}} for i in ([5, *range(100, 130)] if many else [5])])
+        if r.url.path.endswith("/movie"):
+            return httpx.Response(200, json=movies)
+        return httpx.Response(200, json=movies[0]) if movies and r.url.path.endswith("/movie/5") else httpx.Response(404)
+
+    cfg = InstanceConfig(name="radarr", type="radarr", url="https://radarr.example.test", api_key="k")
+    files = await _candidates(ServiceClient(cfg, httpx.MockTransport(answer)), "AB", None)
+    assert _target(files[0])["replaces_existing_file"] is replaces

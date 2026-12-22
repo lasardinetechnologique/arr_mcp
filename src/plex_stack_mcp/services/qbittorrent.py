@@ -14,6 +14,12 @@ TORRENT_KEYS = ["hash", "name", "state", "progress", "size", "dlspeed", "upspeed
                 "category", "tags", "save_path", "num_seeds", "num_leechs", "added_on", "completion_on"]
 
 
+def _some(hashes: list[str]) -> str:
+    if not hashes or "all" in hashes:
+        raise ToolError("Give the hashes of the torrents (see qbit_list).")
+    return "|".join(hashes)
+
+
 def _hashes(hashes: list[str]) -> str:
     return "|".join(hashes) if hashes else "all"
 
@@ -133,7 +139,7 @@ def register(mcp: MCPServer) -> None:
         """Change the category of torrents ('' to remove)."""
         c = state.s().get("qbittorrent", instance)
         require_write(c)
-        return await c.post("/torrents/setCategory", data={"hashes": _hashes(hashes), "category": category})
+        return await c.post("/torrents/setCategory", data={"hashes": _some(hashes), "category": category})
 
     @tool(mcp)
     async def qbit_tags(hashes: list[str], tags: list[str], mode: Literal["add", "remove"] = "add",
@@ -142,7 +148,7 @@ def register(mcp: MCPServer) -> None:
         c = state.s().get("qbittorrent", instance)
         require_write(c)
         path = "/torrents/addTags" if mode == "add" else "/torrents/removeTags"
-        return await c.post(path, data={"hashes": _hashes(hashes), "tags": ",".join(tags)})
+        return await c.post(path, data={"hashes": _some(hashes), "tags": ",".join(tags)})
 
     @tool(mcp)
     async def qbit_transfer(instance: str | None = None) -> dict:

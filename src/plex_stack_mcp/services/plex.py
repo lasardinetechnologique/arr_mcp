@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import mimetypes
 from pathlib import Path
 from typing import Any, Literal
 
@@ -23,6 +22,7 @@ ITEM_KEYS = ["ratingKey", "title", "type", "year", "parentTitle", "grandparentTi
              "parentIndex", "librarySectionID", "librarySectionTitle", "thumb", "art", "addedAt",
              "viewCount", "leafCount", "viewedLeafCount", "childCount", "subtype"]
 
+IMAGE_TYPES = {b"\xff\xd8\xff": "image/jpeg", b"\x89PNG": "image/png", b"GIF8": "image/gif"}
 Kind = Literal["poster", "art"]  # poster = poster / thumbnail; art = background
 
 
@@ -412,18 +412,25 @@ def register(mcp: MCPServer) -> None:
         p = Path(file_path).expanduser()
         if not p.is_file():
             raise ToolError(f"File not found: {p}")
-        ctype = mimetypes.guess_type(p.name)[0] or "image/jpeg"
-        if not ctype.startswith("image/"):
-            raise ToolError(f"Not an image: {p} ({ctype})")
+        with p.open("rb") as f:
+            head = f.read(12)
+        ctype = next((t for magic, t in IMAGE_TYPES.items() if head.startswith(magic)), None)
+        if head[:4] == b"RIFF" and head[8:] == b"WEBP":
+            ctype = "image/webp"
+        if ctype is None:  # judged on the content: the file is sent to Plex and to the vision model
+            raise ToolError(f"Not an image (JPEG, PNG, GIF or WebP): {p}")
+        image = await asyncio.to_thread(p.read_bytes)
         if not confirm:
             m = await _meta(c, rating_key)
-            return _artwork_preview(m, kind, str(p), await _text_check(c, m, (p.read_bytes(), ctype)) if kind == "poster" else None)
+            return _artwork_preview(m, kind, str(p), await _text_check(c, m, (image, ctype)) if kind == "poster" else None)
         path = "posters" if kind == "poster" else "arts"
-        await c.post(f"/library/metadata/{rating_key}/{path}", content=p.read_bytes(),
+        await c.post(f"/library/metadata/{rating_key}/{path}", content=image,
                      headers={"Content-Type": ctype})
         if lock:
             await _lock(c, rating_key, kind, True)
-        saved = await _save_to_folder(c, rating_key) if kind == "poster" else None
+        # The original rather than the copy recompressed by Plex, which would degrade a poster.jpg taken from this folder
+        original = image if ctype == "image/jpeg" else None
+        saved = await _save_to_folder(c, rating_key, original) if kind == "poster" else None
         return {"ok": True, "rating_key": rating_key, "kind": kind, "file": str(p), "locked": lock} | (
             {"saved": saved} if saved else {})
 

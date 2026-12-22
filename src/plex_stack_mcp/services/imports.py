@@ -20,7 +20,23 @@ async def _candidates(c: ServiceClient, download_id: str | None, folder: str | N
     if bool(download_id) == bool(folder):
         raise ToolError("Give either download_id (see arr_queue) or folder.")
     params = {"filterExistingFiles": "false"} | ({"downloadId": download_id} if download_id else {"folder": folder})
-    return await c.get("/manualimport", params=params) or []
+    files = await c.get("/manualimport", params=params) or []
+    if c.cfg.type == "radarr":
+        await _check_existing(c, files)
+    return files
+
+
+async def _check_existing(c: ServiceClient, files: list[dict]) -> None:
+    """/manualimport of Radarr may leave out hasFile: ask for the movies themselves, a wrong "no" would lose a file."""
+    ids = list({f["movie"]["id"] for f in files if (f.get("movie") or {}).get("id")})
+    if len(ids) > 20:
+        known = {m["id"]: m for m in await c.get("/movie")}
+    else:
+        found = await asyncio.gather(*(c.get(f"/movie/{i}") for i in ids), return_exceptions=True)
+        known = {i: m for i, m in zip(ids, found, strict=True) if isinstance(m, dict)}
+    for f in files:
+        if movie := f.get("movie"):
+            movie["hasFile"] = known[movie["id"]].get("hasFile", True) if movie.get("id") in known else True
 
 
 def _target(f: dict) -> dict:
@@ -97,7 +113,7 @@ def register(mcp: MCPServer) -> None:
         if download_id or folder:
             downloads = [{"title": None, "id": download_id, "folder": folder}]
         else:
-            q = await c.get("/queue", params={"pageSize": 200, "includeUnknownSeriesItems": "true",
+            q = await c.get("/queue", params={"pageSize": 5000, "includeUnknownSeriesItems": "true",
                                               "includeUnknownMovieItems": "true"})
             seen: dict[str, dict] = {}  # a season pack has one line per episode
             for r in q.get("records") or []:

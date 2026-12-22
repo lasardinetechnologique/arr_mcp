@@ -298,3 +298,32 @@ async def test_releases_of_another_episode_are_flagged(env):
     rows = {r["title"]: r for r in await call(mcp, "arr_release_search", instance="sonarr", episode_id=5)}
     assert list(rows)[-1] == "wrong" and rows["wrong"]["other_episode"] and rows["wrong"]["episodes"] == "S03E07"
     assert not any("other_episode" in rows[t] for t in ("good", "pack", "unknown"))
+
+
+async def test_upload_keeps_the_original_and_refuses_other_files(env, tmp_path, monkeypatch):
+    mcp, router = env
+    folder = tmp_path / "movies" / "Dune"
+    folder.mkdir(parents=True)
+    monkeypatch.setenv("POSTER_FOLDERS", str(tmp_path / "movies"))
+    original = b"\xff\xd8\xff original"
+    (folder / "poster.jpg").write_bytes(original)
+    base = "https://plex.example.test"
+    router.on("POST", f"{base}/library/metadata/123/posters", httpx.Response(200))
+    router.on("PUT", f"{base}/library/sections/1/all", httpx.Response(200))
+    router.on("GET", f"{base}/library/metadata/123", {"MediaContainer": {"Metadata": [
+        {"ratingKey": "123", "type": "movie", "librarySectionID": 1, "Media": [{"Part": [{"file": str(folder / "Dune.mkv")}]}]}]}})
+    res = await call(mcp, "plex_upload_artwork_file", rating_key="123", file_path=str(folder / "poster.jpg"), confirm=True)
+    assert res["saved"].startswith("saved") and (folder / "poster.jpg").read_bytes() == original
+    (tmp_path / "secret.jpg").write_text("TOKEN=abc")
+    with pytest.raises(ToolError, match="Not an image"):
+        await call(mcp, "plex_upload_artwork_file", rating_key="123", file_path=str(tmp_path / "secret.jpg"))
+
+
+@pytest.mark.parametrize("hashes", [[], ["all"]])
+async def test_qbit_never_targets_every_torrent_by_accident(env, hashes):
+    mcp, router = env
+    with pytest.raises(ToolError, match="hashes"):
+        await call(mcp, "qbit_set_category", hashes=hashes, category="x")
+    with pytest.raises(ToolError, match="hashes"):
+        await call(mcp, "qbit_tags", hashes=hashes, tags=["x"])
+    assert not router.calls
