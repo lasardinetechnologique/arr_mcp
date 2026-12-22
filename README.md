@@ -193,3 +193,7 @@ The tools cover everyday use. Administration goes through `stack_raw_api` (any A
 uv venv && uv pip install -e ".[dev]"
 uv run pytest        # offline tests (mocked services)
 ```
+
+## License
+
+[MIT](LICENSE)
