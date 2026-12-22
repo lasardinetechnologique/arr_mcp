@@ -9,7 +9,7 @@ import os
 import re
 import sqlite3
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from mcp.server.mcpserver import MCPServer
@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .. import media
 from ..client import tool
 from ..state import state
+from . import bulk
 
 MAX_FILES = 500_000
 MAX_COLUMNS = 400
@@ -144,10 +145,23 @@ async def _load(name: str, table: Table) -> tuple[list[dict], list[str]]:
     rows = _find_rows(data, table.rows)
     total = _total(data)
     notes = [f"INCOMPLETE: {len(rows)} rows out of {total}, ask for a larger page in params"] if total and total > len(rows) else []
-    return [_flatten(_clean(r)) for r in rows], notes
+    out = [_flatten(_clean(r)) for r in rows]
+    if state.s().clients[table.instance].cfg.type == "plex":
+        for flat, row in zip(out, rows, strict=True):
+            if folder := _plex_folder(row):
+                flat["folder"] = folder
+    return out, notes
 
 
-def _run(tables: dict[str, list[dict]], sql: str | None, limit: int) -> dict:
+def _plex_folder(row: Any) -> str | None:
+    """Folder of the first video file, comparable by equality with the folders of the files on disk."""
+    try:
+        return str(PurePosixPath(row["Media"][0]["Part"][0]["file"]).parent)
+    except (KeyError, IndexError, TypeError):
+        return None
+
+
+def _run(tables: dict[str, list[dict]], sql: str | None, limit: int, notes: dict[str, list[str]]) -> dict:
     db = sqlite3.connect(":memory:")
     try:
         columns: dict[str, list[str]] = {}
@@ -180,7 +194,7 @@ def _run(tables: dict[str, list[dict]], sql: str | None, limit: int) -> dict:
         db.set_progress_handler(lambda: time.monotonic() > deadline, 10_000)
         try:
             cursor = db.execute(sql)
-            found = cursor.fetchmany(limit + 1)
+            found = cursor.fetchmany(bulk.MAX_ROWS + 1)
         except (sqlite3.Error, sqlite3.Warning, OverflowError) as e:
             if "interrupted" in str(e):
                 raise ToolError(f"The query takes more than {SQL_SECONDS} s: simplify it (join on equality, not on LIKE).") from e
@@ -188,11 +202,17 @@ def _run(tables: dict[str, list[dict]], sql: str | None, limit: int) -> dict:
                 raise ToolError("Only SELECT is possible.") from e
             raise ToolError(f"SQL error: {e}. Columns: {json.dumps(columns, ensure_ascii=False)[:6000]}") from e
         names = [d[0] for d in cursor.description or []]
-        out: dict[str, Any] = {"columns": names, "rows": [
+        share = f"{len(found)} rows; " + ", ".join(f"{name} has {len(rows)}" for name, rows in tables.items())
+        whole = any(len(rows) == len(found) > 1 for rows in tables.values())
+        selection = bulk.remember(names, found, share, "; ".join(
+            (["the WHOLE list is selected"] if whole else []) + [n for ns in notes.values() for n in ns]))
+        # First, because clients may cut long or old results
+        out: dict[str, Any] = {"selection": selection} if selection else {}
+        out |= {"total": len(found) if len(found) <= bulk.MAX_ROWS else f"more than {bulk.MAX_ROWS}", "columns": names, "rows": [
             [v if isinstance(v, (int, float, type(None))) else (v if isinstance(v, str) else repr(v))[:2000] for v in row]
             for row in found[:limit]]}
         if len(found) > limit:
-            out["truncated"] = f"only the first {limit} rows are shown: use count(*) for the total"
+            out["truncated"] = f"only the first {limit} rows are shown"
         return out | {"table_rows": {name: len(rows) for name, rows in tables.items()}}
     finally:
         db.close()
@@ -210,7 +230,10 @@ def register(mcp: MCPServer) -> None:
         Audio and subtitle languages are three-letter codes with variants: French is fre OR fra, German ger/deu, Dutch dut/nld,
         Chinese chi/zho... Test all variants, and coalesce(column, '') since NULL never matches. When filtering on the values
         of a column, look at its distinct values first instead of guessing them.
-        Useful routes: Radarr /movie (path = movie folder, hasFile), Sonarr /series, Plex /library/sections/ID/all.
+        Useful routes: Radarr /movie (path = movie folder, hasFile), Sonarr /series, Plex /library/sections/ID/all (folder = folder
+        of the video, the same as for files).
+        `total` counts all the rows found, `limit` only what is displayed. `selection` is the id of this exact list: to act on
+        all of it at once, give it to bulk_run.
         Example, movies without a poster file in their folder:
         tables={"m": {"instance": "radarr", "path": "/movie"}, "f": {"folder": "/movies", "pattern": "*poster.*"}}
         sql="SELECT count(*) FROM m WHERE hasFile AND path NOT IN (SELECT folder FROM f)"
@@ -219,6 +242,6 @@ def register(mcp: MCPServer) -> None:
             raise ToolError("Give 1 to 6 tables.")
         loaded = await asyncio.gather(*(_load(name, table) for name, table in tables.items()))
         rows = {name: r for name, (r, _) in zip(tables, loaded, strict=True)}
-        out = await asyncio.to_thread(_run, rows, sql, max(1, min(limit, 500)))
         notes = {name: n for name, (_, n) in zip(tables, loaded, strict=True) if n}
+        out = await asyncio.to_thread(_run, rows, sql, max(1, min(limit, 500)), notes)
         return out | ({"notes": notes} if notes else {})

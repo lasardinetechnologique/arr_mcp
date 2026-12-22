@@ -32,6 +32,7 @@ async def test_join_api_and_files(library):
     tables = MOVIES | {"f": {"folder": str(root), "pattern": "*poster.*"}}
     sql = "SELECT title FROM m WHERE hasFile AND path NOT IN (SELECT folder FROM f)"
     res = await call(mcp, "stack_query", tables=tables, sql=sql)
+    assert list(res)[:2] == ["selection", "total"] and res.pop("selection").startswith("sel_") and res.pop("total") == 1
     assert res == {"columns": ["title"], "rows": [["Heat"]], "table_rows": {"m": 3, "f": 1}}
 
 
@@ -42,7 +43,7 @@ async def test_schema_nested_values_and_limit(library):
     assert schema["rows"] == 3 and "movieFile_mediaInfo_audioLanguages" in schema["columns"]
     res = await call(mcp, "stack_query", tables=MOVIES, limit=1,
                      sql="SELECT title, j.value FROM m, json_each(tags) j WHERE movieFile_mediaInfo_audioLanguages LIKE '%eng%'")
-    assert res["rows"] == [["Dune", 1]] and "count(*)" in res["truncated"]
+    assert res["rows"] == [["Dune", 1]] and res["total"] == 2 and "first 1" in res["truncated"]
 
 
 async def test_credentials_are_masked(library):

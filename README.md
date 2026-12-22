@@ -234,6 +234,14 @@ them, by copy or hard link so that seeding goes on. This server itself never wri
 can be changed, and credentials are masked beforehand. File listings need `MEDIA_FOLDERS` to include the library folders, mounted
 at the same paths as in Sonarr/Radarr (read-only is enough).
 
+### Changing many items at once
+
+Every `stack_query` result is also a frozen selection. `bulk_run` applies one tool to all its rows after a single preview and
+confirmation, in the background; `bulk_job` gives the progress, cancels, and returns the failed items as a new selection.
+Possible tools: posters from files or URLs (always locked, and the lock is checked in Plex), `plex_save_poster`,
+`plex_lock_artwork`, `plex_refresh_item` and `radarr_search`. Nothing that deletes can be run in bulk. Jobs are kept in memory:
+a restart of the server stops them.
+
 ### What has no dedicated tool (reachable via `stack_raw_api`)
 
 The tools cover everyday use. Administration goes through `stack_raw_api` (any API route):

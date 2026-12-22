@@ -56,6 +56,17 @@ async def _lock(c: ServiceClient, rating_key: str, kind: Kind, locked: bool) -> 
                 params={"type": type_num, "id": rating_key, f"{field}.locked": int(locked)})
 
 
+async def _lock_and_check(c: ServiceClient, rating_key: str, kind: Kind) -> dict:
+    """Lock, then ask Plex whether it is really locked; a second try if not."""
+    name = "thumb" if kind == "poster" else "art"
+    for _ in range(2):
+        await _lock(c, rating_key, kind, True)
+        fields = (await _meta(c, rating_key)).get("Field") or []
+        if any(f.get("name") == name and f.get("locked") for f in fields):
+            return {"locked": True, "lock_verified": True}
+    return {"locked": True, "lock_verified": False}
+
+
 async def _thumbnail(c: ServiceClient, thumb: str | None) -> Image | str:
     """Small version of a poster, resized by Plex; a short message if it cannot be read."""
     if not thumb:
@@ -397,10 +408,9 @@ def register(mcp: MCPServer) -> None:
             return _artwork_preview(m, kind, url, await _text_check(c, m, image) if kind == "poster" else None)
         path = "posters" if kind == "poster" else "arts"
         await c.post(f"/library/metadata/{rating_key}/{path}", params={"url": url})
-        if lock:
-            await _lock(c, rating_key, kind, True)
+        locked = await _lock_and_check(c, rating_key, kind) if lock else {"locked": False}
         saved = await _save_to_folder(c, rating_key) if kind == "poster" else None
-        return {"ok": True, "rating_key": rating_key, "kind": kind, "locked": lock} | ({"file": saved} if saved else {})
+        return {"ok": True, "rating_key": rating_key, "kind": kind, **locked} | ({"file": saved} if saved else {})
 
     @tool(mcp)
     async def plex_upload_artwork_file(rating_key: str, file_path: str, kind: Kind = "poster", lock: bool = True,
@@ -426,12 +436,11 @@ def register(mcp: MCPServer) -> None:
         path = "posters" if kind == "poster" else "arts"
         await c.post(f"/library/metadata/{rating_key}/{path}", content=image,
                      headers={"Content-Type": ctype})
-        if lock:
-            await _lock(c, rating_key, kind, True)
+        locked = await _lock_and_check(c, rating_key, kind) if lock else {"locked": False}
         # The original rather than the copy recompressed by Plex, which would degrade a poster.jpg taken from this folder
         original = image if ctype == "image/jpeg" else None
         saved = await _save_to_folder(c, rating_key, original) if kind == "poster" else None
-        return {"ok": True, "rating_key": rating_key, "kind": kind, "file": str(p), "locked": lock} | (
+        return {"ok": True, "rating_key": rating_key, "kind": kind, "file": str(p), **locked} | (
             {"saved": saved} if saved else {})
 
     @tool(mcp)
@@ -459,10 +468,9 @@ def register(mcp: MCPServer) -> None:
             await c.post(f"/library/metadata/{rating_key}/posters", params={"url": artwork_key})
         else:
             await c.put(f"/library/metadata/{rating_key}/{path}", params={"url": artwork_key})
-        if lock:
-            await _lock(c, rating_key, kind, True)
+        locked = await _lock_and_check(c, rating_key, kind) if lock else {"locked": False}
         saved = await _save_to_folder(c, rating_key) if kind == "poster" else None
-        return {"ok": True, "rating_key": rating_key, "selected": artwork_key, "locked": lock} | (
+        return {"ok": True, "rating_key": rating_key, "selected": artwork_key, **locked} | (
             {"file": saved} if saved else {})
 
     @tool(mcp)
