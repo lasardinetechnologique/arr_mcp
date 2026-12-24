@@ -10,7 +10,7 @@ import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
 from plex_stack_mcp.client import Stack
-from plex_stack_mcp.config import load_config
+from plex_stack_mcp.config import Config, load_config
 from plex_stack_mcp.server import build_server
 from plex_stack_mcp.state import state
 
@@ -327,3 +327,12 @@ async def test_qbit_never_targets_every_torrent_by_accident(env, hashes):
     with pytest.raises(ToolError, match="hashes"):
         await call(mcp, "qbit_tags", hashes=hashes, tags=["x"])
     assert not router.calls
+
+
+@pytest.mark.parametrize("rules", ["Adding: 1. {Seerr}\n- No raw API", "Adding: 1. {Seerr}\\n- No raw API"])
+def test_owner_rules(monkeypatch, rules):
+    monkeypatch.setenv("MCP_EXTRA_INSTRUCTIONS", rules)
+    text = build_server(Stack(Config({}))).instructions
+    assert "Adding: 1. {Seerr}\n- No raw API\n" in text and "alternatives, not steps" in text
+    monkeypatch.setenv("MCP_EXTRA_INSTRUCTIONS", " ")
+    assert "Rules set by the owner" not in build_server(Stack(Config({}))).instructions

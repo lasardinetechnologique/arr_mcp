@@ -41,6 +41,18 @@ Tautulli (watch statistics), Scrutiny (disk health) and the stack's Docker conta
 - `stack_raw_api` gives access to any API route not covered by a dedicated tool.
 """
 
+OWNER_RULES = """
+Rules set by the owner of this server:
+{rules}
+
+Before you act, check whether these rules cover the request. They take precedence over the notes above and over your habits.
+An order of preference (1. 2. 3.) lists alternatives, not steps: use the first means that is available and able to do it, and
+only that one. Move on to the next only if it returned an error or cannot do it, and say so in your answer. Once one has
+accepted the request, never do it again with another, even if the result is not visible there yet: services take time to
+pass it on, so report it as under way. Only an explicit instruction of the user ("directly in...") overrides these rules.
+They never remove a confirmation.
+"""
+
 
 def build_server(stack: Stack | None = None) -> MCPServer:
     @asynccontextmanager
@@ -56,7 +68,7 @@ def build_server(stack: Stack | None = None) -> MCPServer:
         state.stack = stack
     # house rules of this installation, e.g. how posters must look
     extra = os.environ.get("MCP_EXTRA_INSTRUCTIONS", "").strip()
-    instructions = f"{INSTRUCTIONS}\nRules set by the owner of this server:\n{extra}\n" if extra else INSTRUCTIONS
+    instructions = INSTRUCTIONS + OWNER_RULES.format(rules=extra.replace("\\n", "\n")) if extra else INSTRUCTIONS
     mcp = MCPServer("plex-stack", instructions=instructions, version=__version__, lifespan=lifespan)
 
     @tool(mcp)

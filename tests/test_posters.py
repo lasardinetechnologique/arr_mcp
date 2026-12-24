@@ -56,4 +56,4 @@ async def test_review_skips_locked(mcp):
 
 
 def test_extra_instructions(mcp):
-    assert mcp.instructions.rstrip().endswith("Only the title.")
+    assert "owner of this server:\nOnly the title.\n" in mcp.instructions

@@ -111,8 +111,9 @@ the path is `/artwork/my-image.jpg`.
 Several keys are accepted (`MCP_AUTH_TOKEN=key1,key2`), so you can rotate them without downtime. Without a key, the server refuses
 to start in HTTP mode (except with `--no-auth`, reserved for a proxy that authenticates by itself).
 
-**House rules**: `MCP_EXTRA_INSTRUCTIONS` adds your own standing instructions, sent to Claude with every connection
-(e.g. `Posters must show no text other than the title.`).
+**House rules**: `MCP_EXTRA_INSTRUCTIONS` adds your own rules, sent to every client with each connection: what to do, what not
+to do, and which means to prefer (`Adding a movie: 1. Seerr request 2. Radarr directly`: the next one is only used if the
+previous one fails). See the example in `.env.example`. It is a guide for the model, not a lock.
 
 ## Reverse proxy: things to watch
 
