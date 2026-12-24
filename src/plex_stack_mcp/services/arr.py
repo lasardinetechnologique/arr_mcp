@@ -128,17 +128,30 @@ def register(mcp: MCPServer) -> None:
 
     @tool(mcp)
     async def arr_queue_remove(
-        queue_ids: list[int],
+        queue_ids: list[int] | None = None,
         instance: str | None = None,
+        download_ids: list[str] | None = None,
         remove_from_client: bool = True,
         blocklist: bool = False,
         skip_redownload: bool = False,
         confirm: bool = False,
     ) -> Any:
-        """Remove items from the queue (optionally delete from the torrent client, blocklist the release). DESTRUCTIVE: confirm=true required."""
+        """Remove items from the queue: download_ids for whole downloads (a season pack has one line per episode), or queue_ids.
+        By default this also DELETES the torrent and its downloaded files, which stops seeding: remove_from_client=false only
+        clears the lines, e.g. for downloads that are already imported. DESTRUCTIVE: confirm=true required."""
         c = state.s().get(ARR, instance)
         require_write(c)
-        if p := confirm_or_preview(confirm, "queue_remove", {"instance": c.cfg.name, "ids": queue_ids,
+        if bool(queue_ids) == bool(download_ids):
+            raise ToolError("Give either queue_ids or download_ids.")
+        rows = (await c.get("/queue", params={"pageSize": 5000, "includeUnknownSeriesItems": "true",
+                                              "includeUnknownMovieItems": "true"})).get("records") or []
+        wanted, key = set(queue_ids or download_ids or []), "id" if queue_ids else "downloadId"
+        rows = [r for r in rows if r.get(key) in wanted]
+        if missing := wanted - {r[key] for r in rows}:
+            raise ToolError(f"Not in the queue (any more): {sorted(missing)}")
+        queue_ids = [r["id"] for r in rows]
+        titles = list(dict.fromkeys(r.get("title") for r in rows))
+        if p := confirm_or_preview(confirm, "queue_remove", {"instance": c.cfg.name, "titles": titles, "lines": len(rows),
                                                              "remove_from_client": remove_from_client,
                                                              "blocklist": blocklist}):
             return p

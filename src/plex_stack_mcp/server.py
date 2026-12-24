@@ -31,6 +31,9 @@ Tautulli (watch statistics), Scrutiny (disk health) and the stack's Docker conta
   Always tell the user whether poster.jpg was saved in the movie folder, and why if it was not.
 - Blocked imports: arr_import_check says what each file really contains and why it was refused; explain it, then
   arr_import_files. Prefer another release over importing a file with real problems.
+- Which file is better: only the `verdict` of arr_import_check counts, it follows the quality profile and the custom format
+  score of Sonarr/Radarr. Never judge by the bitrate, size, codec or source, and never use the score shown by the /queue
+  route: it is often 0 there while the real one is high.
 - A file that does not contain the right episode or movie (often a release misnamed by its uploader): compare durations with
   sonarr_episodes, then find where the file comes from and what it replaced with arr_history (series_id, episode_id or
   movie_id). The previous, good download may still be in the torrent client: import it again (arr_import_files) rather than

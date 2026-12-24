@@ -174,3 +174,73 @@ async def test_existing_file_is_checked_on_the_movie(real, replaces, many):
     cfg = InstanceConfig(name="radarr", type="radarr", url="https://radarr.example.test", api_key="k")
     files = await _candidates(ServiceClient(cfg, httpx.MockTransport(answer)), "AB", None)
     assert _target(files[0])["replaces_existing_file"] is replaces
+
+
+PROFILE = [{"id": 1, "items": [{"quality": {"id": 1}}, {"name": "HD", "items": [{"quality": {"id": 3}}, {"quality": {"id": 7}}]}]}]
+
+
+@pytest.mark.parametrize(("new", "old", "reasons", "verdict"), [
+    ((3, 5000), [(3, 4017)], [], "upgrade"),
+    ((3, 5000), [(7, 5000)], [], "same_score"),  # same group of the profile
+    ((3, 5000), [(3, 5000)], ["Episode file already imported at 11/13/2026"], "already_imported"),
+    ((1, 9000), [(3, 0)], [], "lower"),  # the quality comes before the score
+    ((3, 0), [(1, 9000)], [], "upgrade"),
+    ((3, 5000), [(3, 4000), (3, 6000)], [], "lower"),
+    ((3, 5000), [None], ["Episode has a TBA title"], "no_file_yet"),
+    ((3, 5000), [(1, 0)], ["Episode file on disk contains more episodes than this file contains"], "loses_an_episode"),
+    ((3, 5000), [(3, 4000)], ["Not a Custom Format upgrade for existing episode file(s). New: x"], "lower"),
+    ((99, 5000), [(3, 4000)], [], "unknown"),
+    ((3, 5000), [], ["Unknown Series"], "not_recognised"),
+])
+async def test_verdict_follows_the_scoring(new, old, reasons, verdict):
+    from plex_stack_mcp.client import ServiceClient
+    from plex_stack_mcp.services.imports import _compare
+
+    def rated(x):
+        return {"quality": {"quality": {"id": x[0], "name": f"q{x[0]}"}}, "customFormatScore": x[1]}
+
+    def answer(r: httpx.Request) -> httpx.Response:
+        if r.url.path.endswith("/qualityprofile"):
+            return httpx.Response(200, json=PROFILE)
+        ids = [int(i) for i in r.url.params.get_list("episodeFileIds")]
+        return httpx.Response(200, json=[{"id": i, **rated(old[i - 1])} for i in ids])
+
+    c = ServiceClient(InstanceConfig(name="sonarr", type="sonarr", url="https://sonarr.example.test", api_key="k"),
+                      httpx.MockTransport(answer))
+    file = {"series": {"qualityProfileId": 1}, **rated(new), "rejections": [{"reason": r} for r in reasons],
+            "episodes": [{"id": i, "episodeFileId": i if x else 0} for i, x in enumerate(old, 1)]}
+    [out] = await _compare(c, [file])
+    assert out["verdict"] == verdict
+    if verdict == "upgrade" and new[1] == 5000:
+        assert out["existing"] == ["q3, score 4017"]
+
+
+async def test_many_downloads_and_removal(monkeypatch):
+    removed = []
+    lines = [{"id": i, "title": f"Pack {i % 8}", "downloadId": f"D{i % 8}", "trackedDownloadState": "importBlocked"} for i in range(80)]
+
+    def answer(r: httpx.Request) -> httpx.Response:
+        path = r.url.path
+        if r.method == "DELETE":
+            removed.append(json.loads(r.content)["ids"])
+            return httpx.Response(200, json={})
+        if path.endswith("/queue"):
+            return httpx.Response(200, json={"records": lines})
+        if path.endswith("/manualimport"):
+            if r.url.params["downloadId"] == "D7":
+                return httpx.Response(500)
+            return httpx.Response(200, json=[{"rejections": [{"reason": "Unknown Series"}]}] * 10)
+        return httpx.Response(200, json=PROFILE)
+
+    cfg = {"sonarr": InstanceConfig(name="sonarr", type="sonarr", url="https://sonarr.example.test", api_key="k")}
+    mcp = build_server(Stack(Config(cfg), transport=httpx.MockTransport(answer)))
+    rows = (await call(mcp, "arr_import_check"))["downloads"]
+    assert len(rows) == 8 and rows[0]["verdicts"] == {"not_recognised": {"files": 10}} and "error" in rows[7]
+    preview = (await call(mcp, "arr_queue_remove", download_ids=["D1", "D2"]))["details"]
+    assert preview["titles"] == ["Pack 1", "Pack 2"] and preview["lines"] == 20 and not removed
+    await call(mcp, "arr_queue_remove", download_ids=["D1"], remove_from_client=False, confirm=True)
+    assert removed == [list(range(1, 80, 8))]
+    for bad in ({}, {"queue_ids": [1], "download_ids": ["D1"]}, {"queue_ids": [999]}):
+        with pytest.raises(ToolError):
+            await call(mcp, "arr_queue_remove", **bad, confirm=True)
+    state.stack = None
